@@ -1,8 +1,8 @@
+#include <iostream>
 #include <string>
 #include <vector>
-#include <unordered_map>
-#include "../../../Shared/Packet.h"
 #include "../../../Shared/NetworkUtils.h"
+#include "../../../Shared/Packet.h"
 #include <stdio.h>
 #include <string.h>
 #include <winsock2.h>
@@ -14,8 +14,55 @@
 #define PORT_NUMBER 7890
 #define IP_ADDRESS "127.0.0.1"
 
-std::unordered_map<SOCKET, std::string> RecieveBuffers; // Buffer for each socket to store incomplete packets
-constexpr size_t MAX_PACKET_SIZE = 4096; // Define a maximum packet size to prevent buffer overflow
+constexpr size_t MAX_PACKET_SIZE = 4096;
+constexpr size_t MAX_INPUT_SIZE = 1023;
+
+void ProcessPacket(const std::string& PacketData)
+{
+	auto fields = Packet::Parse(PacketData);
+
+	if (fields.empty())
+		return;
+
+	const std::string& type = fields[0];
+
+	if (type == "WELCOME" && fields.size() == 2)
+	{
+		printf("Welcome! Your ID is %s\n", fields[1].c_str());
+	}
+	else if (type == "INFO" && fields.size() == 2)
+	{
+		printf("User %s is already connected.\n", fields[1].c_str());
+	}
+	else if (type == "JOIN" && fields.size() == 2)
+	{
+		printf("New connection! ID is %s\n", fields[1].c_str());
+	}
+	else if (type == "LEAVE" && fields.size() == 2)
+	{
+		printf("User %s has disconnected.\n", fields[1].c_str());
+	}
+	else if (type == "CHAT" && fields.size() == 3)
+	{
+		printf("[%s]: %s\n", fields[1].c_str(), fields[2].c_str());
+	}
+	else if ((type == "SUCCESS" || type == "FAIL" || type == "ERROR") && fields.size() == 2)
+	{
+		printf("[%s] %s\n", type.c_str(), fields[1].c_str());
+	}
+	else
+	{
+		printf("[ERROR] Invalid or unknown server packet.\n");
+	}
+}
+
+bool ProcessInput( SOCKET ConnectSocket, const std::string& Input)
+{
+	if (Input.empty())
+		return true;
+
+	return Network::SendAll(ConnectSocket, Packet::Create("CHAT", { Input }));
+}
 
 int main(int argc, char** argv)
 {
@@ -28,7 +75,9 @@ int main(int argc, char** argv)
 	fd_set ReadFds, TempFds;
 	TIMEVAL Timeout; // struct timeval timeout;
 	char Message[BUFSIZE];
-	int MessageLen;
+	
+	std::string InputBuffer;
+	std::string ReceiveBuffer;
 	int Return;
 	printf("Destination IP Address [%s], Port number [%d]\n", IPAddress, Port);
 	if (WSAStartup(MAKEWORD(2, 2), &WsaData) != 0)
@@ -60,78 +109,110 @@ int main(int argc, char** argv)
 	}
 	FD_ZERO(&ReadFds);
 	FD_SET(ConnectSocket, &ReadFds);
-	printf("enter messages : ");
-	memset(Message, '\0', BUFSIZE);
-	MessageLen = 0;
-	while (1)
+	printf("Enter Message: ");
+	while (true)
 	{
 		if (_kbhit())
-		{ // To check keyboard input.
-			Message[MessageLen] = _getch();
-			if (('\n' == Message[MessageLen]) || ('\r' == Message[MessageLen]))
-			{ // Send the message to server.
-				putchar('\n');
-				MessageLen++;
-				Message[MessageLen] = '\0';
-				Return = send(ConnectSocket, Message, MessageLen, 0);
-				if (Return == SOCKET_ERROR)
-				{
-					printf("send failed: %d\n", WSAGetLastError());
-					closesocket(ConnectSocket);
-					WSACleanup();
-					return 1;
-				}
-				printf("Bytes Sent: %ld\n", Return);
-				MessageLen = 0;
-				memset(Message, '\0', BUFSIZE);
-			}
-			else
+		{
+			// why did the prisoner choose the bread over the key? because bread taste better than key
+			int key = _getch();
+
+
+			if (key == '\r' || key == '\n')
 			{
-				putchar(Message[MessageLen]);
-				MessageLen++;
+				printf("\n");
+
+				if (!ProcessInput(ConnectSocket, InputBuffer))
+				{
+					printf("Failed to send message to server.\n");
+					break;
+				}
+
+				// Clear the input buffer once processed
+				InputBuffer.clear();
+				printf("Enter Message: ");
+			}
+			else if (key == '\b') // Handle backspace
+			{
+				if (!InputBuffer.empty())
+				{
+					InputBuffer.pop_back();
+					printf("\b \b"); // Move cursor back, print space, move cursor back again
+				}
+			}
+			else if (key == 0 || key == 224) // Handle special keys (arrows, function keys, etc.)
+			{
+				// Ignore special keys.
+				_getch(); // Consume the next character
+			}
+			// If printable character, add to input buffer and echo to console
+			else if (key >= 32 && key <= 126)
+			{
+				if (InputBuffer.size() < MAX_INPUT_SIZE)
+				{
+					InputBuffer += static_cast<char>(key);
+					putchar(key);
+				}
 			}
 		}
-		else
+
+		// Check for incoming data from the server
+		TempFds = ReadFds;
+
+		Timeout.tv_sec = 0;
+		Timeout.tv_usec = 1000;
+
+		Return = select(0, &TempFds, nullptr, nullptr, &Timeout);
+
+		if (Return == SOCKET_ERROR)
 		{
-			TempFds = ReadFds;
-			Timeout.tv_sec = 0;
-			Timeout.tv_usec = 1000;
-			if (SOCKET_ERROR == (Return = select(0, &TempFds, 0, 0, &Timeout)))
-			{ // Select() function returned error.
-				closesocket(ConnectSocket);
-				printf("select() error\n");
-				return 1;
-			}
-			else if (0 > Return)
+			printf("\nselect() failed: %d\n", WSAGetLastError());
+			break;
+		}
+		if (Return > 0)
+		{
+			Return = recv(ConnectSocket, Message, BUFSIZE, 0);
+
+			if (Return == SOCKET_ERROR)
 			{
-				printf("Select returned error!\n");
+				printf("\nrecv() failed: %d\n", WSAGetLastError());
+				break;
 			}
-			else if (0 < Return)
+
+			if (Return == 0)
 			{
-				memset(Message, '\0', BUFSIZE);
-				printf("Select Processed... Something to read\n");
-				Return = recv(ConnectSocket, Message, BUFSIZE, 0);
-				if (0 > Return)
-				{ // recv() function returned error.
-					closesocket(ConnectSocket);
-					printf("Exceptional error :Socket Handle [%lld]\n", ConnectSocket);
-					return 1;
-				}
-				else if (0 == Return)
-				{ // Connection closed message has arrived.
-					closesocket(ConnectSocket);
-					printf("Connection closed :Socket Handle [%lld]\n", ConnectSocket);
-					return 0;
-				}
-				else
-				{ // Message received.
-					printf("Bytes received : %d\n", Return);
-					printf("Message received : %s\n", Message);
-					printf("enter messages : ");
-				}
+				printf("\nDisconnected from server.\n");
+				break;
 			}
+
+			ReceiveBuffer.append(Message, Return);
+
+			std::string data;
+
+			printf("\n");
+
+			while (Packet::Extract(ReceiveBuffer, data))
+			{
+				if (data.size() + 2 > MAX_PACKET_SIZE ||
+					data.find(Packet::HEADER) != std::string::npos)
+				{
+					printf("[ERROR] Invalid packet.\n");
+					continue;
+				}
+
+				ProcessPacket(data);
+			}
+
+			if (ReceiveBuffer.size() >= MAX_PACKET_SIZE)
+			{
+				ReceiveBuffer.clear();
+				printf("[ERROR] Receive buffer limit exceeded.\n");
+			}
+
+			printf("Enter message: %s", InputBuffer.c_str());
 		}
 	}
+
 	closesocket(ConnectSocket);
 	WSACleanup();
 	return 0;

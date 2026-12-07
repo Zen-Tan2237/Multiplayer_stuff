@@ -8,6 +8,44 @@ namespace Packet {
 	constexpr char TRAILER = '>';
 	constexpr char DELIMITER = '|';
 
+	// Encode certain chars to prevent them from being misinterpreted as packet delimiters.
+	inline std::string Encode(const std::string& input) {
+		std::string result;
+
+		for (char c : input) {
+			switch (c) {
+			case '%': result += "%25"; break;
+			case '<': result += "%3C"; break;
+			case '>': result += "%3E"; break;
+			case '|': result += "%7C"; break;
+			default: result += c; break;
+			}
+		}
+
+		return result;
+	}
+
+	// Decode the encoded chars back to their original form.
+	inline std::string Decode(const std::string& input) {
+		std::string result;
+
+		for (size_t i = 0; i < input.length(); ++i) {
+			if (input[i] == '%' && i + 2 < input.size()) {
+				std::string code = input.substr(i, 3);
+				if (code == "%25") { result += '%'; i += 2; }
+				else if (code == "%3C") { result += '<'; i += 2; }
+				else if (code == "%3E") { result += '>'; i += 2; }
+				else if (code == "%7C") { result += '|'; i += 2; }
+				else { result += input[i]; continue; }
+				i += 2; // Skip the next two characters since they are part of the encoded sequence
+			}
+			else {
+				result += input[i];
+			}
+		}
+		return result;
+	}
+
 	// Create a packet with the specified type and arguments.
 	inline std::string Create(const std::string& type, const std::vector<std::string>& args = {}) {
 		std::string packet = HEADER + type;
@@ -66,41 +104,5 @@ namespace Packet {
 		return fields;
 	}
 
-	// Encode certain chars to prevent them from being misinterpreted as packet delimiters.
-	inline std::string Encode(const std::string& input) {
-		std::string result;
 
-		for (char c : input) {
-			switch (c) {
-			case '%': result += "%25"; break;
-			case '<': result += "%3C"; break;
-			case '>': result += "%3E"; break;
-			case '|': result += "%7C"; break;
-			default: result += c; break;
-			}
-		}
-
-		return result;
-	}
-
-	// Decode the encoded chars back to their original form.
-	inline std::string Decode(const std::string& input) {
-		std::string result;
-
-		for (size_t i = 0; i < input.length(); ++i) {
-			if (input[i] == '%' && i + 2 < input.size()) {
-				std::string code = input.substr(i, 3);
-				if (code == "%25") { result += '%'; i += 2; }
-				else if (code == "%3C") { result += '<'; i += 2; }
-				else if (code == "%3E") { result += '>'; i += 2; }
-				else if (code == "%7C") { result += '|'; i += 2; }
-				else { result += input[i]; continue; }
-				i += 2; // Skip the next two characters since they are part of the encoded sequence
-			} 
-			else {
-				result += input[i];
-			}
-		}
-		return result;
-	}
 }

@@ -19,7 +19,7 @@ bool SendPacket(SOCKET ClientSocket, const std::string& Type, const std::vector<
 }
 
 void BroadcastPacket(const fd_set& ReadFds, const std::string& Type, const std::vector<std::string>& Args = {}, SOCKET ExcludeSocket = INVALID_SOCKET) {
-	for (unsigned int i = 0; i < ReadFds.fd_count; ++i) {
+	for (unsigned int i = 1; i < ReadFds.fd_count; ++i) {
 		SOCKET target = ReadFds.fd_array[i];
 
 		if (target != ExcludeSocket) {
@@ -35,7 +35,7 @@ void send_welcome_message(SOCKET ClientSocket)
 
 void session_info_message(fd_set ReadFds, SOCKET ClientSocket)
 { // ClientSocket is socket descriptor for new incomer.
-	for (unsigned int i = 0; i < ReadFds.fd_count; ++i)
+	for (unsigned int i = 1; i < ReadFds.fd_count; ++i)
 	{
 		SOCKET target = ReadFds.fd_array[i];
 		if (target != ClientSocket) {
@@ -48,63 +48,7 @@ void send_notice_message(fd_set ReadFds, SOCKET ClientSocket)
 {
 	BroadcastPacket(ReadFds, "JOIN", { std::to_string(ClientSocket) }, ClientSocket);
 }
-void send_to_all(fd_set ReadFds, char Message[], int MessageLength)
-{
-	int i;
 
-	for (i = 1; i < ReadFds.fd_count; ++i)
-	{
-		send(ReadFds.fd_array[i], Message, MessageLength, 0);
-	}
-}
-
-void whisper_to_one(fd_set ReadFds, char Message[], int MessageLength, SOCKET ClientSocket)
-{
-	int MsgPos;
-	int FD_Index;
-	char TargetSocket[BUFSIZE] = { 0 };
-	char FailMessage[] = "<Fail to send a message>";
-	int FailMessageLength = strlen(FailMessage);
-	char SuccessMessage[BUFSIZE];
-	int SuccessMessageLength;
-	char WhisperMessage[BUFSIZE];
-	int WhisperMessageLength;
-
-
-	for (MsgPos = 1; MsgPos < MessageLength && MsgPos - 1 < BUFSIZE - 1; ++MsgPos)
-	{
-		if (' ' == Message[MsgPos])
-			break;
-		TargetSocket[MsgPos - 1] = Message[MsgPos];
-	}
-	TargetSocket[MsgPos - 1] = '\0';   // always terminated
-
-	if (MsgPos >= MessageLength || Message[MsgPos] != ' ')
-	{
-		send(ClientSocket, FailMessage, FailMessageLength, 0);
-		return;
-	}
-
-	for (FD_Index = 1; FD_Index < ReadFds.fd_count; ++FD_Index)
-	{
-		if (ReadFds.fd_array[FD_Index] == atoi(TargetSocket))
-		{
-			sprintf_s(WhisperMessage, "<Sender %llu sent:%s>", ClientSocket, &Message[MsgPos + 1]);
-			WhisperMessageLength = strlen(WhisperMessage);
-			send(ReadFds.fd_array[FD_Index], WhisperMessage, WhisperMessageLength, 0);
-
-			sprintf_s(SuccessMessage, "<Message send to %s>", TargetSocket);
-			SuccessMessageLength = strlen(SuccessMessage);
-			send(ClientSocket, SuccessMessage, SuccessMessageLength, 0);
-
-			break;
-		}
-	}
-	if (FD_Index == ReadFds.fd_count)
-	{
-		send(ClientSocket, FailMessage, FailMessageLength, 0);
-	}
-}
 
 void ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string& PacketData) {
 	std::vector<std::string> fields = Packet::Parse(PacketData);
@@ -122,7 +66,9 @@ void ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string
 			return;
 		}
 
-		BroadcastPacket(ReadFds, "CHAT", { std::to_string(ClientSocket), fields[1] }, ClientSocket);
+		BroadcastPacket(ReadFds, "CHAT", { std::to_string(ClientSocket), fields[1] });
+
+		SendPacket(ClientSocket, "SUCCESS", { "Message broadcast" });
 	}
 	// For now, just handle CHAT packets.
 	else {
@@ -200,8 +146,21 @@ int main(int argc, char** argv)
 			{
 				if (TempFds.fd_array[Index] == ServerSocket)
 				{ // New connection requested by new client.
-					ClientSocket = accept(ServerSocket, (SOCKADDR*)&ClientAddr,
-						&ClientLen);
+					ClientSocket = accept(ServerSocket, (SOCKADDR*)&ClientAddr, &ClientLen);
+
+					// Check if the accept() call was successful
+					if (ClientSocket == INVALID_SOCKET)
+					{
+						printf("accept() failed: %d\n", WSAGetLastError());
+						continue;
+					}
+
+					if (ReadFds.fd_count >= FD_SETSIZE)
+					{
+						SendPacket(ClientSocket, "FAIL", { "Server is full" });
+						closesocket(ClientSocket);
+						continue;
+					}
 					FD_SET(ClientSocket, &ReadFds);
 					RecieveBuffers[ClientSocket] = ""; // Initialize buffer for the new client
 					printf("New Client Accepted : Socket Handle [%llu]\n",
