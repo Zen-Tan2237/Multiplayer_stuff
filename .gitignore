@@ -30,3 +30,18 @@
 *.exe
 *.out
 *.app
+
+# Visual Studio
+.vs/
+Debug/
+Release/
+x64/
+x86/
+ipch/
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.VC.opendb
+*.user
+*.suo
+*.cachefile
