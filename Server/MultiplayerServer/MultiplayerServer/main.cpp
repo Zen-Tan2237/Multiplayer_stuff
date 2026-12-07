@@ -14,6 +14,7 @@
 std::unordered_map<SOCKET, std::string> RecieveBuffers; // Buffer for each socket to store incomplete packets
 constexpr size_t MAX_PACKET_SIZE = 4096; // Define a maximum packet size to prevent buffer overflow
 
+
 bool SendPacket(SOCKET ClientSocket, const std::string& Type, const std::vector<std::string>& Args = {}) {
 	return Network::SendAll(ClientSocket, Packet::Create(Type, Args));
 }
@@ -49,13 +50,69 @@ void send_notice_message(fd_set ReadFds, SOCKET ClientSocket)
 	BroadcastPacket(ReadFds, "JOIN", { std::to_string(ClientSocket) }, ClientSocket);
 }
 
+void WhisperToOne(const fd_set& ReadFds, SOCKET ClientSocket, const std::string& TargetID, const std::string& Message) {
+	for (unsigned int i = 1; i < ReadFds.fd_count; ++i) {
+		SOCKET target = ReadFds.fd_array[i];
 
-void ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string& PacketData) {
+		if (std::to_string(target) != TargetID) {
+			continue; // Skip if this is not the target client
+		}
+
+		if(SendPacket(target, "WHISPER", { std::to_string(ClientSocket), Message })) {
+			SendPacket(ClientSocket, "SUCCESS", { "Whisper sent to " + TargetID });
+		} 
+		else {
+			SendPacket(ClientSocket, "ERROR", { "Failed to send whisper to " + TargetID });
+		}
+
+		return; // Exit after sending to the target client
+	}
+}
+
+void SendUserList(const fd_set& ReadFds, SOCKET ClientSocket) {
+	std::vector<std::string> Users;
+
+	for (unsigned int i = 1; i < ReadFds.fd_count; ++i)
+	{
+		Users.push_back(std::to_string(ReadFds.fd_array[i]));
+	}
+
+	SendPacket(ClientSocket, "LIST", Users);
+}
+
+void DisconnectClient(fd_set& ReadFds, SOCKET ClientSocket) {
+	FD_CLR(ClientSocket, &ReadFds);
+	RecieveBuffers.erase(ClientSocket); // Remove buffer for the disconnected client
+	closesocket(ClientSocket);
+
+	printf("Client disconnected: Socket Handle [%llu]\n", ClientSocket);
+
+	BroadcastPacket(ReadFds, "LEAVE", { std::to_string(ClientSocket) });
+}
+
+void SendHelpMenu(SOCKET ClientSocket)
+{
+	SendPacket(ClientSocket, "HELP", {
+		"Available commands:",
+		"/w <ID> <Message> - Send a private message",
+		"/whisper - Alias for /w",
+		"/list - List connected users",
+		"/l - Alias for /list",
+		"/quit - Disconnect from server",
+		"/q - Alias for /quit",
+		"/help - Display help menu",
+		"/h - Alias for /help",
+		"Type normally to broadcast a message."
+		});
+}
+
+// if false, the client should be disconnected.
+bool ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string& PacketData) {
 	std::vector<std::string> fields = Packet::Parse(PacketData);
 
 	if (fields.empty() || fields[0].empty()) {
 		SendPacket(ClientSocket, "ERROR", { "Invalid packet format" });
-		return;
+		return true;
 	}
 
 	const std::string& type = fields[0];
@@ -63,17 +120,60 @@ void ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string
 	if (type == "CHAT") {
 		if (fields.size() != 2 || fields[1].empty()) {
 			SendPacket(ClientSocket, "ERROR", { "Invalid CHAT packet format" });
-			return;
+			return true;
 		}
 
 		BroadcastPacket(ReadFds, "CHAT", { std::to_string(ClientSocket), fields[1] });
 
 		SendPacket(ClientSocket, "SUCCESS", { "Message broadcast" });
 	}
-	// For now, just handle CHAT packets.
+	else if (type == "WHISPER")
+	{
+		if (fields.size() != 3 || fields[1].empty() || fields[2].empty())
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid WHISPER packet format" });
+			return true;
+		}
+
+		WhisperToOne(ReadFds, ClientSocket, fields[1], fields[2]);
+	}
+	else if (type == "LIST")
+	{
+		if (fields.size() != 1)
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid LIST packet format" });
+			return true;
+		}
+
+		SendUserList(ReadFds, ClientSocket);
+	}
+	else if (type == "HELP")
+	{
+		if (fields.size() != 1)
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid HELP packet format" });
+			return true;
+		}
+
+		SendHelpMenu(ClientSocket);
+	}
+
+	else if (type == "QUIT")
+	{
+		if (fields.size() != 1)
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid QUIT packet format" });
+			return true;
+		}
+
+		SendPacket(ClientSocket, "QUIT");
+		return false;
+	}
 	else {
 		SendPacket(ClientSocket, "ERROR", { "Unknown packet type: " + type });
+		return false;
 	}
+	return true;
 }
 
 int main(int argc, char** argv)
@@ -174,21 +274,15 @@ int main(int argc, char** argv)
 				{ // Something to read from socket.
 					memset(Message, '\0', BUFSIZE);
 					Return = recv(TempFds.fd_array[Index], Message, BUFSIZE, 0);
-					if (0 == Return)
-					{ // Connection closed message has arrived.
-						RecieveBuffers.erase(TempFds.fd_array[Index]); // Remove buffer for the disconnected client
-						closesocket(TempFds.fd_array[Index]);
-						printf("Connection closed :Socket Handle [%llu]\n",
-							TempFds.fd_array[Index]);
-						FD_CLR(TempFds.fd_array[Index], &ReadFds);
+					if (Return == 0)
+					{
+						DisconnectClient(ReadFds, TempFds.fd_array[Index]);
 					}
-					else if (0 > Return)
-					{ // recv() function returned error.
-						RecieveBuffers.erase(TempFds.fd_array[Index]); // Remove buffer for the disconnected client
-						closesocket(TempFds.fd_array[Index]);
-						printf("Exceptional error :Socket Handle [%llu]\n",
-							TempFds.fd_array[Index]);
-						FD_CLR(TempFds.fd_array[Index], &ReadFds);
+					else if (Return == SOCKET_ERROR)
+					{
+						printf("recv() failed: %d\n", WSAGetLastError());
+
+						DisconnectClient(ReadFds, TempFds.fd_array[Index]);
 					}
 					else
 					{ // Message recevied.
@@ -197,6 +291,7 @@ int main(int argc, char** argv)
 						buffer.append(Message, Return);
 
 						std::string data;
+						bool ShouldDisconnect = false;
 
 						while(Packet::Extract(buffer, data)) {
 							if (data.size() + 2 > MAX_PACKET_SIZE || data.find(Packet::HEADER) != std::string::npos) {
@@ -204,7 +299,16 @@ int main(int argc, char** argv)
 								continue;
 							}
 
-							ProcessPacket(ReadFds, sender, data);
+							if (!ProcessPacket(ReadFds, sender, data))
+							{
+								ShouldDisconnect = true;
+								break;
+							}
+						}
+						if (ShouldDisconnect)
+						{
+							DisconnectClient(ReadFds, sender);
+							continue;
 						}
 
 						// Prevent unlimited growth of the buffer in case of incomplete packets

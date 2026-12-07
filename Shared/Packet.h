@@ -9,11 +9,14 @@ namespace Packet {
 	constexpr char DELIMITER = '|';
 
 	// Encode certain chars to prevent them from being misinterpreted as packet delimiters.
-	inline std::string Encode(const std::string& input) {
+	inline std::string Encode(const std::string& input)
+	{
 		std::string result;
 
-		for (char c : input) {
-			switch (c) {
+		for (char c : input)
+		{
+			switch (c)
+			{
 			case '%': result += "%25"; break;
 			case '<': result += "%3C"; break;
 			case '>': result += "%3E"; break;
@@ -26,23 +29,38 @@ namespace Packet {
 	}
 
 	// Decode the encoded chars back to their original form.
-	inline std::string Decode(const std::string& input) {
+	inline std::string Decode(const std::string& input)
+	{
 		std::string result;
 
-		for (size_t i = 0; i < input.length(); ++i) {
-			if (input[i] == '%' && i + 2 < input.size()) {
+		for (size_t i = 0; i < input.size(); ++i)
+		{
+			if (input[i] == '%' && i + 2 < input.size())
+			{
 				std::string code = input.substr(i, 3);
-				if (code == "%25") { result += '%'; i += 2; }
-				else if (code == "%3C") { result += '<'; i += 2; }
-				else if (code == "%3E") { result += '>'; i += 2; }
-				else if (code == "%7C") { result += '|'; i += 2; }
-				else { result += input[i]; continue; }
-				i += 2; // Skip the next two characters since they are part of the encoded sequence
+
+				if (code == "%25")
+					result += '%';
+				else if (code == "%3C")
+					result += '<';
+				else if (code == "%3E")
+					result += '>';
+				else if (code == "%7C")
+					result += '|';
+				else
+				{
+					result += input[i];
+					continue;
+				}
+
+				i += 2;
 			}
-			else {
+			else
+			{
 				result += input[i];
 			}
 		}
+
 		return result;
 	}
 

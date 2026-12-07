@@ -1,4 +1,5 @@
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "../../../Shared/NetworkUtils.h"
@@ -16,6 +17,7 @@
 
 constexpr size_t MAX_PACKET_SIZE = 4096;
 constexpr size_t MAX_INPUT_SIZE = 1023;
+bool IsRunning = true;
 
 void ProcessPacket(const std::string& PacketData)
 {
@@ -50,18 +52,93 @@ void ProcessPacket(const std::string& PacketData)
 	{
 		printf("[%s] %s\n", type.c_str(), fields[1].c_str());
 	}
+	else if (type == "WHISPER" && fields.size() == 3)
+	{
+		printf("[WHISPER from %s]: %s\n", fields[1].c_str(), fields[2].c_str());
+	}
+	else if (type == "HELP" && fields.size() >= 2)
+	{
+		printf("\n========== HELP ==========\n");
+
+		for (size_t i = 1; i < fields.size(); ++i)
+		{
+			printf("%s\n", fields[i].c_str());
+		}
+
+		printf("==========================\n");
+	}
+	else if (type == "QUIT" && fields.size() == 1)
+	{
+		printf("Successfully disconnected. Goodbye!\n");
+		IsRunning = false;
+	}
+	else if (type == "LIST" && fields.size() >= 2)
+	{
+		printf("\n--- Connected Users (%zu) ---\n", fields.size() - 1);
+
+		for (size_t i = 1; i < fields.size(); ++i)
+		{
+			printf("Session ID: %s\n", fields[i].c_str());
+		}
+
+		printf("---------------------------\n");
+	}
 	else
 	{
 		printf("[ERROR] Invalid or unknown server packet.\n");
 	}
 }
 
-bool ProcessInput( SOCKET ConnectSocket, const std::string& Input)
+bool ProcessInput(SOCKET ConnectSocket, const std::string& Input)
 {
 	if (Input.empty())
 		return true;
 
-	return Network::SendAll(ConnectSocket, Packet::Create("CHAT", { Input }));
+	// Normal chat message.
+	if (Input[0] != '/')
+	{
+		return Network::SendAll(ConnectSocket, Packet::Create("CHAT", { Input }));
+	}
+
+	std::istringstream Stream(Input);
+
+	std::string Command;
+	Stream >> Command;
+
+	if (Command == "/w" || Command == "/whisper")
+	{
+		std::string TargetID;
+		std::string Message;
+
+		Stream >> TargetID;
+		std::getline(Stream >> std::ws, Message);
+
+		if (TargetID.empty() || Message.empty())
+		{
+			printf("[ERROR] Usage: /w <ID> <Message>\n");
+			return true;
+		}
+
+		return Network::SendAll(ConnectSocket, Packet::Create("WHISPER", { TargetID, Message }));
+	}
+	else if (Command == "/list" || Command == "/l")
+	{
+		return Network::SendAll(ConnectSocket,Packet::Create("LIST"));
+	}
+	else if (Command == "/quit" || Command == "/q")
+	{
+		return Network::SendAll(ConnectSocket, Packet::Create("QUIT"));
+	}
+	else if (Command == "/help" || Command == "/h")
+	{
+		return Network::SendAll(ConnectSocket, Packet::Create("HELP"));
+	}
+	else
+	{
+		printf("[ERROR] Unknown command.\n");
+	}
+
+	return true;
 }
 
 int main(int argc, char** argv)
@@ -110,7 +187,7 @@ int main(int argc, char** argv)
 	FD_ZERO(&ReadFds);
 	FD_SET(ConnectSocket, &ReadFds);
 	printf("Enter Message: ");
-	while (true)
+	while (IsRunning)
 	{
 		if (_kbhit())
 		{
@@ -201,6 +278,11 @@ int main(int argc, char** argv)
 				}
 
 				ProcessPacket(data);
+
+				if (!IsRunning)
+				{
+					break;
+				}
 			}
 
 			if (ReceiveBuffer.size() >= MAX_PACKET_SIZE)
