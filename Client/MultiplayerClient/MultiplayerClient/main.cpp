@@ -1,3 +1,8 @@
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include "../../../Shared/Packet.h"
+#include "../../../Shared/NetworkUtils.h"
 #include <stdio.h>
 #include <string.h>
 #include <winsock2.h>
@@ -8,6 +13,10 @@
 #define BUFSIZE 1024
 #define PORT_NUMBER 7890
 #define IP_ADDRESS "127.0.0.1"
+
+std::unordered_map<SOCKET, std::string> RecieveBuffers; // Buffer for each socket to store incomplete packets
+constexpr size_t MAX_PACKET_SIZE = 4096; // Define a maximum packet size to prevent buffer overflow
+
 int main(int argc, char** argv)
 {
 	int Port = PORT_NUMBER;

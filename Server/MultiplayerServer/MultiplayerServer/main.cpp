@@ -1,3 +1,8 @@
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include "../../../Shared/Packet.h"
+#include "../../../Shared/NetworkUtils.h"
 #include <stdio.h>
 #include <string.h>
 #include <winsock2.h>
@@ -6,54 +11,42 @@
 #define BUFSIZE 1024
 #define PORT_NUMBER 7890
 
+std::unordered_map<SOCKET, std::string> RecieveBuffers; // Buffer for each socket to store incomplete packets
+constexpr size_t MAX_PACKET_SIZE = 4096; // Define a maximum packet size to prevent buffer overflow
+
+bool SendPacket(SOCKET ClientSocket, const std::string& Type, const std::vector<std::string>& Args = {}) {
+	return Network::SendAll(ClientSocket, Packet::Create(Type, Args));
+}
+
+void BroadcastPacket(const fd_set& ReadFds, const std::string& Type, const std::vector<std::string>& Args = {}, SOCKET ExcludeSocket = INVALID_SOCKET) {
+	for (unsigned int i = 0; i < ReadFds.fd_count; ++i) {
+		SOCKET target = ReadFds.fd_array[i];
+
+		if (target != ExcludeSocket) {
+			SendPacket(target, Type, Args);
+		}
+	}
+}
+
 void send_welcome_message(SOCKET ClientSocket)
 {
-	char WelcomeMessage[100];
-	int WelcomeMessageLength;
-
-	sprintf_s(WelcomeMessage, "<Welcome to my I/O multiplexing server! Your Session ID is %lld>", ClientSocket);
-	WelcomeMessageLength = strlen(WelcomeMessage);
-
-	send(ClientSocket, WelcomeMessage, WelcomeMessageLength, 0);
+	SendPacket(ClientSocket, "WELCOME", { std::to_string(ClientSocket) });
 }
+
 void session_info_message(fd_set ReadFds, SOCKET ClientSocket)
 { // ClientSocket is socket descriptor for new incomer.
-	int i;
-	char InfoMessage[100];
-	int InfoMessageLength;
-
-	for (i = 1; i < ReadFds.fd_count; ++i)
+	for (unsigned int i = 0; i < ReadFds.fd_count; ++i)
 	{
-		if (ClientSocket == ReadFds.fd_array[i])
-		{
-			continue;
+		SOCKET target = ReadFds.fd_array[i];
+		if (target != ClientSocket) {
+			SendPacket(ClientSocket, "INFO", { std::to_string(target) });
 		}
-
-		sprintf_s(InfoMessage, "<Already connected client with session ID %lld>", ReadFds.fd_array[i]);
-		InfoMessageLength = strlen(InfoMessage);
-
-		send(ClientSocket, InfoMessage, InfoMessageLength, 0);
 	}
 }
 void send_notice_message(fd_set ReadFds, SOCKET ClientSocket)
 // send info of new incomer to previous connected clients.
 {
-	int i;
-	char InfoMessage[100];
-	int InfoMessageLength;
-
-	for (i = 1; i < ReadFds.fd_count; ++i)
-	{
-		if (ClientSocket == ReadFds.fd_array[i])
-		{
-			continue;
-		}
-
-		sprintf_s(InfoMessage, "<New client has connected. Session ID is %lld>", ClientSocket);
-		InfoMessageLength = strlen(InfoMessage);
-
-		send(ReadFds.fd_array[i], InfoMessage, InfoMessageLength, 0);
-	}
+	BroadcastPacket(ReadFds, "JOIN", { std::to_string(ClientSocket) }, ClientSocket);
 }
 void send_to_all(fd_set ReadFds, char Message[], int MessageLength)
 {
@@ -112,6 +105,31 @@ void whisper_to_one(fd_set ReadFds, char Message[], int MessageLength, SOCKET Cl
 		send(ClientSocket, FailMessage, FailMessageLength, 0);
 	}
 }
+
+void ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string& PacketData) {
+	std::vector<std::string> fields = Packet::Parse(PacketData);
+
+	if (fields.empty() || fields[0].empty()) {
+		SendPacket(ClientSocket, "ERROR", { "Invalid packet format" });
+		return;
+	}
+
+	const std::string& type = fields[0];
+
+	if (type == "CHAT") {
+		if (fields.size() != 2 || fields[1].empty()) {
+			SendPacket(ClientSocket, "ERROR", { "Invalid CHAT packet format" });
+			return;
+		}
+
+		BroadcastPacket(ReadFds, "CHAT", { std::to_string(ClientSocket), fields[1] }, ClientSocket);
+	}
+	// For now, just handle CHAT packets.
+	else {
+		SendPacket(ClientSocket, "ERROR", { "Unknown packet type: " + type });
+	}
+}
+
 int main(int argc, char** argv)
 {
 	int Port = PORT_NUMBER;
@@ -185,6 +203,7 @@ int main(int argc, char** argv)
 					ClientSocket = accept(ServerSocket, (SOCKADDR*)&ClientAddr,
 						&ClientLen);
 					FD_SET(ClientSocket, &ReadFds);
+					RecieveBuffers[ClientSocket] = ""; // Initialize buffer for the new client
 					printf("New Client Accepted : Socket Handle [%llu]\n",
 						ClientSocket);
 
@@ -198,6 +217,7 @@ int main(int argc, char** argv)
 					Return = recv(TempFds.fd_array[Index], Message, BUFSIZE, 0);
 					if (0 == Return)
 					{ // Connection closed message has arrived.
+						RecieveBuffers.erase(TempFds.fd_array[Index]); // Remove buffer for the disconnected client
 						closesocket(TempFds.fd_array[Index]);
 						printf("Connection closed :Socket Handle [%llu]\n",
 							TempFds.fd_array[Index]);
@@ -205,6 +225,7 @@ int main(int argc, char** argv)
 					}
 					else if (0 > Return)
 					{ // recv() function returned error.
+						RecieveBuffers.erase(TempFds.fd_array[Index]); // Remove buffer for the disconnected client
 						closesocket(TempFds.fd_array[Index]);
 						printf("Exceptional error :Socket Handle [%llu]\n",
 							TempFds.fd_array[Index]);
@@ -212,13 +233,27 @@ int main(int argc, char** argv)
 					}
 					else
 					{ // Message recevied.
-						if ('/' == Message[0])
-						{
-							whisper_to_one(ReadFds, Message, Return, TempFds.fd_array[Index]);
+						SOCKET sender = TempFds.fd_array[Index];
+						std::string& buffer = RecieveBuffers[sender];
+						buffer.append(Message, Return);
+
+						std::string data;
+
+						while(Packet::Extract(buffer, data)) {
+							if (data.size() + 2 > MAX_PACKET_SIZE || data.find(Packet::HEADER) != std::string::npos) {
+								SendPacket(sender, "ERROR", { "Packet size exceeds maximum allowed size or contains invalid header" });
+								continue;
+							}
+
+							ProcessPacket(ReadFds, sender, data);
 						}
-						else
-						{
-							send_to_all(ReadFds, Message, Return);
+
+						// Prevent unlimited growth of the buffer in case of incomplete packets
+
+						if (buffer.size() > MAX_PACKET_SIZE) {
+							buffer.clear();
+
+							SendPacket(sender, "ERROR", { "Buffer overflow: too much unprocessed data" });
 						}
 					}
 				}
