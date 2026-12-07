@@ -118,7 +118,7 @@ bool ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string
 	const std::string& type = fields[0];
 
 	if (type == "CHAT") {
-		if (fields.size() != 2 || fields[1].empty()) {
+		if (fields.size() != 2 || !Packet::IsValidMessage(fields[1])) {
 			SendPacket(ClientSocket, "ERROR", { "Invalid CHAT packet format" });
 			return true;
 		}
@@ -129,7 +129,7 @@ bool ProcessPacket(const fd_set& ReadFds, SOCKET ClientSocket, const std::string
 	}
 	else if (type == "WHISPER")
 	{
-		if (fields.size() != 3 || fields[1].empty() || fields[2].empty())
+		if (fields.size() != 3 || fields[1].empty() || !Packet::IsValidMessage(fields[2]))
 		{
 			SendPacket(ClientSocket, "ERROR", { "Invalid WHISPER packet format" });
 			return true;
@@ -313,7 +313,7 @@ int main(int argc, char** argv)
 
 						// Prevent unlimited growth of the buffer in case of incomplete packets
 
-						if (buffer.size() > MAX_PACKET_SIZE) {
+						if (buffer.size() >= MAX_PACKET_SIZE) {
 							buffer.clear();
 
 							SendPacket(sender, "ERROR", { "Buffer overflow: too much unprocessed data" });

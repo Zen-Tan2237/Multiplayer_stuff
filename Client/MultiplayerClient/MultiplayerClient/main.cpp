@@ -16,7 +16,7 @@
 #define IP_ADDRESS "127.0.0.1"
 
 constexpr size_t MAX_PACKET_SIZE = 4096;
-constexpr size_t MAX_INPUT_SIZE = 1023;
+constexpr size_t MAX_INPUT_SIZE = Packet::MAX_MESSAGE_LENGTH;
 bool IsRunning = true;
 
 void ProcessPacket(const std::string& PacketData)
@@ -97,6 +97,12 @@ bool ProcessInput(SOCKET ConnectSocket, const std::string& Input)
 	// Normal chat message.
 	if (Input[0] != '/')
 	{
+		if(!Packet::IsValidMessage(Input))
+		{
+			printf("[ERROR] Invalid message. Ensure it is not empty, does not exceed %zu characters, and contains valid characters.\n", Packet::MAX_MESSAGE_LENGTH);
+			return true;
+		}
+
 		return Network::SendAll(ConnectSocket, Packet::Create("CHAT", { Input }));
 	}
 
@@ -105,15 +111,32 @@ bool ProcessInput(SOCKET ConnectSocket, const std::string& Input)
 	std::string Command;
 	Stream >> Command;
 
+	if (Command == "/list" || Command == "/l" ||
+		Command == "/help" || Command == "/h" ||
+		Command == "/quit" || Command == "/q")
+	{
+		std::string Extra;
+
+		if (Stream >> Extra)
+		{
+			printf("[ERROR] Unexpected command arguments.\n");
+			return true;
+		}
+	}
+
 	if (Command == "/w" || Command == "/whisper")
 	{
+
 		std::string TargetID;
 		std::string Message;
 
 		Stream >> TargetID;
+
 		std::getline(Stream >> std::ws, Message);
 
-		if (TargetID.empty() || Message.empty())
+
+
+		if (TargetID.empty() || Packet::IsValidMessage(Message))
 		{
 			printf("[ERROR] Usage: /w <ID> <Message>\n");
 			return true;

@@ -8,6 +8,30 @@ namespace Packet {
 	constexpr char TRAILER = '>';
 	constexpr char DELIMITER = '|';
 
+	constexpr size_t MAX_MESSAGE_LENGTH = 1000;
+
+	inline bool IsValidMessage(const std::string& message)
+	{
+		if (message.empty() ||
+			message.size() > MAX_MESSAGE_LENGTH)
+		{
+			return false;
+		}
+
+		bool hasContent = false;
+
+		for (unsigned char c : message)
+		{
+			if (c < 32 || c == 127)
+				return false;
+
+			if (c != ' ')
+				hasContent = true;
+		}
+
+		return hasContent;
+	}
+
 	// Encode certain chars to prevent them from being misinterpreted as packet delimiters.
 	inline std::string Encode(const std::string& input)
 	{
@@ -79,29 +103,39 @@ namespace Packet {
 	}
 
 	// Extract a packet from the buffer. Returns true if a complete packet was extracted, false otherwise.
-	inline bool Extract(std::string& buffer, std::string& packet) {
-		size_t start = buffer.find(HEADER);
+	inline bool Extract(std::string& buffer, std::string& packet)
+	{
+		while (true)
+		{
+			size_t start = buffer.find(HEADER);
 
-		if (start == std::string::npos) {
-			buffer.clear(); // Clear the buffer if no header is found
-			return false; // No header found
+			if (start == std::string::npos)
+			{
+				buffer.clear();
+				return false;
+			}
+
+			buffer.erase(0, start);
+
+			size_t end = buffer.find(TRAILER, 1);
+			size_t nextHeader = buffer.find(HEADER, 1);
+
+			// Recover from malformed packets.
+			if (nextHeader != std::string::npos &&
+				(end == std::string::npos || nextHeader < end))
+			{
+				buffer.erase(0, nextHeader);
+				continue;
+			}
+
+			if (end == std::string::npos)
+				return false;
+
+			packet = buffer.substr(1, end - 1);
+			buffer.erase(0, end + 1);
+
+			return true;
 		}
-
-		// Discard data before the header
-		buffer.erase(0, start);
-
-		size_t end = buffer.find(TRAILER, start);
-
-		// Wait for the remaining data if the trailer is not found
-		if (end == std::string::npos) {
-			return false; // Trailer not found, wait for more data
-		}
-
-		packet = buffer.substr(start + 1, end - start - 1); // Extract the packet content
-
-		buffer.erase(0, end + 1); // Remove the processed packet from the buffer
-
-		return true;
 	}
 
 	// Parse a packet into its type and arguments.
