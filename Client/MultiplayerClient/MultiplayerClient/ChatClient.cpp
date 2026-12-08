@@ -1,0 +1,374 @@
+#include "ChatClient.h"
+#include "../../../Shared/Packet.h"
+#include "../../../Shared/NetworkUtils.h"
+
+#include <cstdio>
+#include <conio.h>
+#include <ws2tcpip.h>
+#include <sstream>
+
+#pragma comment(lib, "Ws2_32.lib")
+
+ChatClient::ChatClient()
+    : connectSocket(INVALID_SOCKET), isRunning(false), wsaInitialised(false)
+{
+    FD_ZERO(&readFds);
+}
+
+ChatClient::~ChatClient()
+{
+    Shutdown();
+}
+
+bool ChatClient::Init(const std::string& IPAddress, int Port)
+{
+    WSADATA wsaData;
+
+    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
+    {
+        printf("WSAStartup() failed.\n");
+        return false;
+    }
+
+    wsaInitialised = true;
+
+    connectSocket = socket(AF_INET, SOCK_STREAM, 0);
+
+    if (connectSocket == INVALID_SOCKET)
+    {
+        printf("socket() failed: %d\n", WSAGetLastError());
+        Shutdown();
+        return false;
+    }
+
+    SOCKADDR_IN serverAddr = {};
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(Port);
+
+    if (inet_pton(AF_INET, IPAddress.c_str(), &serverAddr.sin_addr) != 1)
+    {
+        printf("Invalid IP address.\n");
+        Shutdown();
+        return false;
+    }
+
+    if (connect(connectSocket, (SOCKADDR*)&serverAddr, sizeof(serverAddr)) == SOCKET_ERROR)
+    {
+        printf("Connection failed: %d\n", WSAGetLastError());
+        Shutdown();
+        return false;
+    }
+
+    FD_ZERO(&readFds);
+    FD_SET(connectSocket, &readFds);
+
+    isRunning = true;
+
+    printf("Connected to %s:%d\n", IPAddress.c_str(), Port);
+
+    return true;
+}
+
+void ChatClient::Shutdown()
+{
+    isRunning = false;
+
+    inputBuffer.clear();
+    receiveBuffer.clear();
+
+    FD_ZERO(&readFds);
+
+    if (connectSocket != INVALID_SOCKET)
+    {
+        closesocket(connectSocket);
+        connectSocket = INVALID_SOCKET;
+    }
+
+    if (wsaInitialised)
+    {
+        WSACleanup();
+        wsaInitialised = false;
+    }
+}
+
+// just a container for legacy code. Not refactoring cus it works.
+bool ChatClient::SendPacket(const std::string& Type, const std::vector<std::string>& Args)
+{
+    return Network::SendAll(connectSocket, Packet::Create(Type, Args));
+}
+
+bool ChatClient::HandleKeyboard()
+{
+    if (!_kbhit())
+        return true;
+
+    int key = _getch();
+
+    if (key == '\r' || key == '\n')
+    {
+        printf("\n");
+
+        bool success = ProcessInput(inputBuffer);
+        inputBuffer.clear();
+
+        if (!success)
+        {
+            printf("Failed to send message.\n");
+            return false;
+        }
+
+        PrintPrompt();
+    }
+    else if (key == '\b')
+    {
+        if (!inputBuffer.empty())
+        {
+            inputBuffer.pop_back();
+            printf("\b \b");
+        }
+    }
+    else if (key == 0 || key == 224)
+    {
+        _getch();
+    }
+    else if (key >= 32 && key <= 126)
+    {
+        if (inputBuffer.size() < Packet::MAX_MESSAGE_LENGTH)
+        {
+            inputBuffer += static_cast<char>(key);
+            putchar(key);
+        }
+    }
+
+    return true;
+}
+
+void ChatClient::PrintPrompt()
+{
+    printf("Enter message: %s", inputBuffer.c_str());
+    fflush(stdout);
+}
+
+bool ChatClient::ReceiveData()
+{
+    char message[BUFFER_SIZE];
+
+    int received = recv(connectSocket, message, BUFFER_SIZE, 0);
+
+    if (received == SOCKET_ERROR)
+    {
+        printf("\nrecv() failed: %d\n", WSAGetLastError());
+        return false;
+    }
+
+    if (received == 0)
+    {
+        printf("\nDisconnected from server.\n");
+        return false;
+    }
+
+    receiveBuffer.append(message, received);
+
+    std::string data;
+
+    printf("\n");
+
+    while (Packet::Extract(receiveBuffer, data))
+    {
+        if (data.size() + 2 > MAX_PACKET_SIZE || data.find(Packet::HEADER) != std::string::npos)
+        {
+            printf("[ERROR] Invalid packet.\n");
+            continue;
+        }
+
+        ProcessPacket(data);
+
+        if (!isRunning)
+            return false;
+    }
+
+    if (receiveBuffer.size() >= MAX_PACKET_SIZE)
+    {
+        receiveBuffer.clear();
+        printf("[ERROR] Receive buffer limit exceeded.\n");
+    }
+
+    PrintPrompt();
+
+    return true;
+}
+
+bool ChatClient::ProcessInput(const std::string& Input)
+{
+    if (Input.empty())
+        return true;
+
+    // Normal chat message.
+    if (Input[0] != '/')
+    {
+        if (!Packet::IsValidMessage(Input))
+        {
+            printf("[ERROR] Invalid message. Ensure it is not empty, does not exceed %zu characters, and contains valid characters.\n", Packet::MAX_MESSAGE_LENGTH);
+            return true;
+        }
+
+		return SendPacket("CHAT", { Input });
+    }
+
+    std::istringstream Stream(Input);
+
+    std::string Command;
+    Stream >> Command;
+
+    if (Command == "/list" || Command == "/l" ||
+        Command == "/help" || Command == "/h" ||
+        Command == "/quit" || Command == "/q")
+    {
+        std::string Extra;
+
+        if (Stream >> Extra)
+        {
+            printf("[ERROR] Unexpected command arguments.\n");
+            return true;
+        }
+    }
+
+    if (Command == "/w" || Command == "/whisper")
+    {
+
+        std::string TargetID;
+        std::string Message;
+
+        Stream >> TargetID;
+
+        std::getline(Stream >> std::ws, Message);
+
+
+
+        if (TargetID.empty() || Packet::IsValidMessage(Message))
+        {
+            printf("[ERROR] Usage: /w <ID> <Message>\n");
+            return true;
+        }
+
+		return SendPacket("WHISPER", { TargetID, Message });
+    }
+    else if (Command == "/list" || Command == "/l")
+    {
+		return SendPacket("LIST");
+    }
+    else if (Command == "/quit" || Command == "/q")
+    {
+		return SendPacket("QUIT");
+    }
+    else if (Command == "/help" || Command == "/h")
+    {
+        return SendPacket("HELP");
+    }
+    else
+    {
+        printf("[ERROR] Unknown command.\n");
+    }
+
+    return true;
+}
+
+void ChatClient::ProcessPacket(const std::string& PacketData)
+{
+    auto fields = Packet::Parse(PacketData);
+
+    if (fields.empty())
+        return;
+
+    const std::string& type = fields[0];
+
+    if (type == "WELCOME" && fields.size() == 2)
+    {
+        printf("Welcome! Your ID is %s\n", fields[1].c_str());
+    }
+    else if (type == "INFO" && fields.size() == 2)
+    {
+        printf("User %s is already connected.\n", fields[1].c_str());
+    }
+    else if (type == "JOIN" && fields.size() == 2)
+    {
+        printf("New connection! ID is %s\n", fields[1].c_str());
+    }
+    else if (type == "LEAVE" && fields.size() == 2)
+    {
+        printf("User %s has disconnected.\n", fields[1].c_str());
+    }
+    else if (type == "CHAT" && fields.size() == 3)
+    {
+        printf("[%s]: %s\n", fields[1].c_str(), fields[2].c_str());
+    }
+    else if ((type == "SUCCESS" || type == "FAIL" || type == "ERROR") && fields.size() == 2)
+    {
+        printf("[%s] %s\n", type.c_str(), fields[1].c_str());
+    }
+    else if (type == "WHISPER" && fields.size() == 3)
+    {
+        printf("[WHISPER from %s]: %s\n", fields[1].c_str(), fields[2].c_str());
+    }
+    else if (type == "HELP" && fields.size() >= 2)
+    {
+        printf("\n========== HELP ==========\n");
+
+        for (size_t i = 1; i < fields.size(); ++i)
+        {
+            printf("%s\n", fields[i].c_str());
+        }
+
+        printf("==========================\n");
+    }
+    else if (type == "QUIT" && fields.size() == 1)
+    {
+        printf("Successfully disconnected. Goodbye!\n");
+        isRunning = false;
+    }
+    else if (type == "LIST" && fields.size() >= 2)
+    {
+        printf("\n--- Connected Users (%zu) ---\n", fields.size() - 1);
+
+        for (size_t i = 1; i < fields.size(); ++i)
+        {
+            printf("Session ID: %s\n", fields[i].c_str());
+        }
+
+        printf("---------------------------\n");
+    }
+    else
+    {
+        printf("[ERROR] Invalid or unknown server packet.\n");
+    }
+}
+
+void ChatClient::Run()
+{
+    PrintPrompt();
+
+    while (isRunning)
+    {
+        if (!HandleKeyboard())
+            break;
+
+        fd_set tempFds = readFds;
+
+        TIMEVAL timeout;
+        timeout.tv_sec = 0;
+        timeout.tv_usec = 1000;
+
+        int result = select(0, &tempFds, nullptr, nullptr, &timeout);
+
+        if (result == SOCKET_ERROR)
+        {
+            printf("\nselect() failed: %d\n", WSAGetLastError());
+            break;
+        }
+
+        if (result > 0 && !ReceiveData())
+            break;
+    }
+
+    Shutdown();
+}
