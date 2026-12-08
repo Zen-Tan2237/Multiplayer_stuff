@@ -123,11 +123,15 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="ChatServer.cpp" />
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\..\Shared\NetworkUtils.h" />
     <ClInclude Include="..\..\..\Shared\Packet.h" />
+    <ClInclude Include="ChatRoom.h" />
+    <ClInclude Include="ChatServer.h" />
+    <ClInclude Include="ClientSession.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
