@@ -45,4 +45,10 @@ private:
 	void WhisperToOne(SOCKET ClientSocket, const std::string& TargetUsername, const std::string& Message);
 	void SendUserList(SOCKET ClientSocket);
 	void SendHelpMenu(SOCKET ClientSocket);
+
+	//Username management
+	void ChangeUsername(SOCKET ClientSocket, const std::string& NewUsername);
+	bool IsUsernameValid(const std::string& Username);
+	bool IsUsernameTaken(const std::string& Username);
+	std::string GetUsernameBySocket(SOCKET ClientSocket);
 };

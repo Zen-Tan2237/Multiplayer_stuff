@@ -102,6 +102,7 @@ void ChatServer::AcceptClient()
 
 	ClientSession session;
 	session.Socket = clientSocket;
+	session.Username = "User" + std::to_string(clientSocket);
 
 	clients.emplace(clientSocket, session);
 	FD_SET(clientSocket, &readFds);
@@ -115,13 +116,15 @@ void ChatServer::AcceptClient()
 
 void ChatServer::DisconnectClient(SOCKET ClientSocket)
 {
+	std::string username = GetUsernameBySocket(ClientSocket);
+
 	FD_CLR(ClientSocket, &readFds);
 	clients.erase(ClientSocket);
 	closesocket(ClientSocket);
 
 	printf("Client disconnected: [%llu]\n", ClientSocket);
 
-	BroadcastPacket("LEAVE", { std::to_string(ClientSocket) });
+	BroadcastPacket("LEAVE", { std::to_string(ClientSocket), username });
 }
 
 void ChatServer::ReceiveData(SOCKET ClientSocket)
@@ -216,7 +219,7 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 			return true;
 		}
 
-		BroadcastPacket("CHAT", { std::to_string(ClientSocket), fields[1] });
+		BroadcastPacket("CHAT", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket), fields[1] });
 
 		SendPacket(ClientSocket, "SUCCESS", { "Message broadcast" });
 	}
@@ -250,7 +253,15 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 
 		SendHelpMenu(ClientSocket);
 	}
-
+	else if (type == "NICK")
+	{
+		if (fields.size() != 2)
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid NICK packet format" });
+			return true;
+		}
+		ChangeUsername(ClientSocket, fields[1]);
+	}
 	else if (type == "QUIT")
 	{
 		if (fields.size() != 1)
@@ -285,7 +296,7 @@ void ChatServer::BroadcastPacket(const std::string& Type, const std::vector<std:
 
 void ChatServer::SendWelcomeMessage(SOCKET ClientSocket)
 {
-	SendPacket(ClientSocket, "WELCOME", { std::to_string(ClientSocket) });
+	SendPacket(ClientSocket, "WELCOME", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket) });
 }
 
 void ChatServer::SendSessionInfo(SOCKET ClientSocket)
@@ -293,13 +304,13 @@ void ChatServer::SendSessionInfo(SOCKET ClientSocket)
 	for (const auto& entry : clients)
 	{
 		if (entry.first != ClientSocket)
-			SendPacket(ClientSocket, "INFO", { std::to_string(entry.first) });
+			SendPacket(ClientSocket, "INFO", { std::to_string(entry.first), entry.second.Username });
 	}
 }
 
 void ChatServer::SendNoticeMessage(SOCKET ClientSocket)
 {
-	BroadcastPacket("JOIN", { std::to_string(ClientSocket) }, ClientSocket);
+	BroadcastPacket("JOIN", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket) }, ClientSocket);
 }
 
 void ChatServer::SendUserList(SOCKET ClientSocket)
@@ -309,6 +320,7 @@ void ChatServer::SendUserList(SOCKET ClientSocket)
 	for (const auto& entry : clients)
 	{
 		users.push_back(std::to_string(entry.first));
+		users.push_back(entry.second.Username);
 	}
 
 	SendPacket(ClientSocket, "LIST", users);
@@ -318,11 +330,11 @@ void ChatServer::WhisperToOne(SOCKET ClientSocket, const std::string& TargetID, 
 {
 	for (const auto& entry : clients)
 	{
-		if (std::to_string(entry.first) != TargetID)
+		if (std::to_string(entry.first) != TargetID && entry.second.Username != TargetID)
 			continue;
 
-		if (SendPacket(entry.first, "WHISPER", { std::to_string(ClientSocket), Message }))
-			SendPacket(ClientSocket, "SUCCESS", { "Whisper sent to " + TargetID });
+		if (SendPacket(entry.first, "WHISPER", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket), Message }))
+			SendPacket(ClientSocket, "SUCCESS", { "Whisper sent to " + entry.second.Username });
 		else
 			SendPacket(ClientSocket, "FAIL", { "Failed to deliver whisper" });
 
@@ -346,4 +358,72 @@ void ChatServer::SendHelpMenu(SOCKET ClientSocket)
 		"/h - Alias for /help",
 		"Type normally to broadcast a message."
 		});
+}
+
+bool ChatServer::IsUsernameValid(const std::string& Username)
+{
+	if (Username.size() < 3 || Username.size() > 20)
+		return false;
+
+	for (char c : Username)
+	{
+		bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+		bool isNumber = c >= '0' && c <= '9';
+
+		if (!isLetter && !isNumber && c != '_')
+			return false;
+	}
+
+	// Prevent ambiguity between usernames and session IDs.
+	return (Username[0] >= 'a' && Username[0] <= 'z') ||
+		(Username[0] >= 'A' && Username[0] <= 'Z');
+}
+
+bool ChatServer::IsUsernameTaken(const std::string& Username)
+{
+	for (const auto& entry : clients)
+	{
+		if (entry.second.Username == Username)
+			return true;
+	}
+
+	return false;
+}
+
+std::string ChatServer::GetUsernameBySocket(SOCKET ClientSocket)
+{
+	auto it = clients.find(ClientSocket);
+
+	if (it != clients.end())
+		return it->second.Username;
+
+	return "Unknown";
+}
+
+void ChatServer::ChangeUsername(SOCKET ClientSocket, const std::string& Username)
+{
+	if (!IsUsernameValid(Username))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Username must contain 3-20 alphanumeric or underscore characters and start with a letter" });
+		return;
+	}
+
+	std::string oldUsername = GetUsernameBySocket(ClientSocket);
+
+	if (oldUsername == Username)
+	{
+		SendPacket(ClientSocket, "SUCCESS", { "Username unchanged" });
+		return;
+	}
+
+	if (IsUsernameTaken(Username))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Username is already taken" });
+		return;
+	}
+
+	clients.at(ClientSocket).Username = Username;
+
+	SendPacket(ClientSocket, "SUCCESS", { "Username changed to " + Username });
+	BroadcastPacket("NICK", { std::to_string(ClientSocket), oldUsername, Username });
 }

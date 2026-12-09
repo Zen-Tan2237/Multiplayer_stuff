@@ -215,55 +215,66 @@ bool ChatClient::ProcessInput(const std::string& Input)
 		return SendPacket("CHAT", { Input });
     }
 
-    std::istringstream Stream(Input);
+    std::istringstream stream(Input);
 
-    std::string Command;
-    Stream >> Command;
+    std::string command;
+    stream >> command;
 
-    if (Command == "/list" || Command == "/l" ||
-        Command == "/help" || Command == "/h" ||
-        Command == "/quit" || Command == "/q")
+    if (command == "/list" || command == "/l" ||
+        command == "/help" || command == "/h" ||
+        command == "/quit" || command == "/q")
     {
         std::string Extra;
 
-        if (Stream >> Extra)
+        if (stream >> Extra)
         {
             printf("[ERROR] Unexpected command arguments.\n");
             return true;
         }
     }
 
-    if (Command == "/w" || Command == "/whisper")
+    if (command == "/w" || command == "/whisper")
     {
 
-        std::string TargetID;
-        std::string Message;
+        std::string targetID;
+        std::string message;
 
-        Stream >> TargetID;
+        stream >> targetID;
 
-        std::getline(Stream >> std::ws, Message);
-
-
-
-        if (TargetID.empty() || Packet::IsValidMessage(Message))
+        std::getline(stream >> std::ws, message);
+        
+        if (targetID.empty() || Packet::IsValidMessage(message))
         {
             printf("[ERROR] Usage: /w <ID> <Message>\n");
             return true;
         }
 
-		return SendPacket("WHISPER", { TargetID, Message });
+		return SendPacket("WHISPER", { targetID, message });
     }
-    else if (Command == "/list" || Command == "/l")
+    else if (command == "/list" || command == "/l")
     {
 		return SendPacket("LIST");
     }
-    else if (Command == "/quit" || Command == "/q")
+    else if (command == "/quit" || command == "/q")
     {
 		return SendPacket("QUIT");
     }
-    else if (Command == "/help" || Command == "/h")
+    else if (command == "/help" || command == "/h")
     {
         return SendPacket("HELP");
+    }
+    else if (command == "/nick")
+    {
+        std::string username;
+        std::string extra;
+
+        if (!(stream >> username) || (stream >> extra))
+        {
+            printf("[ERROR] Usage: /nick <Username>\n");
+            return true;
+        }
+
+        return SendPacket("NICK", { username });
     }
     else
     {
@@ -306,9 +317,24 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
     {
         printf("[%s] %s\n", type.c_str(), fields[1].c_str());
     }
-    else if (type == "WHISPER" && fields.size() == 3)
+    else if (type == "WHISPER" && fields.size() == 4)
     {
-        printf("[WHISPER from %s]: %s\n", fields[1].c_str(), fields[2].c_str());
+        printf("[WHISPER from %s]: %s\n", fields[2].c_str(), fields[3].c_str());
+    }
+    else if (type == "LIST" && fields.size() >= 3 && fields.size() % 2 == 1)
+    {
+        printf("\n--- Connected Users (%zu) ---\n", (fields.size() - 1) / 2);
+
+        for (size_t i = 1; i + 1 < fields.size(); i += 2)
+        {
+            printf("[%s] %s\n", fields[i].c_str(), fields[i + 1].c_str());
+        }
+
+        printf("---------------------------\n");
+    }
+    else if (type == "NICK" && fields.size() == 4)
+    {
+        printf("%s is now known as %s.\n", fields[2].c_str(), fields[3].c_str());
     }
     else if (type == "HELP" && fields.size() >= 2)
     {
@@ -325,17 +351,6 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
     {
         printf("Successfully disconnected. Goodbye!\n");
         isRunning = false;
-    }
-    else if (type == "LIST" && fields.size() >= 2)
-    {
-        printf("\n--- Connected Users (%zu) ---\n", fields.size() - 1);
-
-        for (size_t i = 1; i < fields.size(); ++i)
-        {
-            printf("Session ID: %s\n", fields[i].c_str());
-        }
-
-        printf("---------------------------\n");
     }
     else
     {

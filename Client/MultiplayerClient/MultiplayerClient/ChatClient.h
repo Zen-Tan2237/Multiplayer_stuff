@@ -27,6 +27,8 @@ private:
     std::string inputBuffer;
     std::string receiveBuffer;
 
+    std::string username;
+
     // Input management
     bool HandleKeyboard();
     bool ProcessInput(const std::string& Input);
