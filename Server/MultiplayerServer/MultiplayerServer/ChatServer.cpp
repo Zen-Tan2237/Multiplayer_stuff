@@ -275,7 +275,7 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 	}
 	else {
 		SendPacket(ClientSocket, "ERROR", { "Unknown packet type: " + type });
-		return false;
+		return true;
 	}
 	return true;
 }

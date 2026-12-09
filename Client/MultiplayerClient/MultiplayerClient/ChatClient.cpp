@@ -243,7 +243,7 @@ bool ChatClient::ProcessInput(const std::string& Input)
 
         std::getline(stream >> std::ws, message);
         
-        if (targetID.empty() || Packet::IsValidMessage(message))
+        if (targetID.empty() || !Packet::IsValidMessage(message))
         {
             printf("[ERROR] Usage: /w <ID> <Message>\n");
             return true;
@@ -293,25 +293,25 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
 
     const std::string& type = fields[0];
 
-    if (type == "WELCOME" && fields.size() == 2)
+    if (type == "WELCOME" && fields.size() == 3)
     {
-        printf("Welcome! Your ID is %s\n", fields[1].c_str());
+        printf("Welcome, %s! Your ID is %s\n", fields[2].c_str(), fields[1].c_str());
     }
-    else if (type == "INFO" && fields.size() == 2)
+    else if (type == "INFO" && fields.size() == 3)
     {
-        printf("User %s is already connected.\n", fields[1].c_str());
+        printf("%s [%s] is already connected.\n", fields[2].c_str(), fields[1].c_str());
     }
-    else if (type == "JOIN" && fields.size() == 2)
+    else if (type == "JOIN" && fields.size() == 3)
     {
-        printf("New connection! ID is %s\n", fields[1].c_str());
+        printf("%s [%s] has joined.\n", fields[2].c_str(), fields[1].c_str());
     }
-    else if (type == "LEAVE" && fields.size() == 2)
+    else if (type == "LEAVE" && fields.size() == 3)
     {
-        printf("User %s has disconnected.\n", fields[1].c_str());
+        printf("%s [%s] has disconnected.\n", fields[2].c_str(), fields[1].c_str());
     }
-    else if (type == "CHAT" && fields.size() == 3)
+    else if (type == "CHAT" && fields.size() == 4)
     {
-        printf("[%s]: %s\n", fields[1].c_str(), fields[2].c_str());
+        printf("[%s]: %s\n", fields[2].c_str(), fields[3].c_str());
     }
     else if ((type == "SUCCESS" || type == "FAIL" || type == "ERROR") && fields.size() == 2)
     {
