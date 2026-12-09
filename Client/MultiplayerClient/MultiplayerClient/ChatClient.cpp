@@ -212,7 +212,7 @@ bool ChatClient::ProcessInput(const std::string& Input)
             return true;
         }
 
-		return SendPacket("CHAT", { Input });
+        return SendPacket("CHAT", { Input });
     }
 
     std::istringstream stream(Input);
@@ -242,22 +242,22 @@ bool ChatClient::ProcessInput(const std::string& Input)
         stream >> targetID;
 
         std::getline(stream >> std::ws, message);
-        
+
         if (targetID.empty() || !Packet::IsValidMessage(message))
         {
             printf("[ERROR] Usage: /w <ID> <Message>\n");
             return true;
         }
 
-		return SendPacket("WHISPER", { targetID, message });
+        return SendPacket("WHISPER", { targetID, message });
     }
     else if (command == "/list" || command == "/l")
     {
-		return SendPacket("LIST");
+        return SendPacket("LIST");
     }
     else if (command == "/quit" || command == "/q")
     {
-		return SendPacket("QUIT");
+        return SendPacket("QUIT");
     }
     else if (command == "/help" || command == "/h")
     {
@@ -275,6 +275,27 @@ bool ChatClient::ProcessInput(const std::string& Input)
         }
 
         return SendPacket("NICK", { username });
+    }
+    else if (command == "/create" || command == "/join")
+    {
+        std::string roomName;
+        std::string extra;
+        if (!(stream >> roomName) || (stream >> extra))
+        {
+            printf("[ERROR] Usage: %s <RoomName>\n", command.c_str());
+            return true;
+		}
+
+        return SendPacket(command == "/create" ? "CREATE" : "JOIN", { roomName });
+	}
+    else if (command == "/rooms") {
+        return SendPacket("ROOMS");
+    }
+    else if (command == "/room") {
+		return SendPacket("ROOM");
+    }
+    else if (command == "/leave") {
+		return SendPacket("LEAVE");
     }
     else
     {
@@ -351,6 +372,37 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
     {
         printf("Successfully disconnected. Goodbye!\n");
         isRunning = false;
+    }
+    else if (type == "ROOMS" && fields.size() >= 3 && fields.size() % 2 == 1)
+    {
+        printf("\n--- Available Rooms ---\n");
+
+        for (size_t i = 1; i + 1 < fields.size(); i += 2)
+        {
+            printf("%s (%s users)\n", fields[i].c_str(), fields[i + 1].c_str());
+        }
+
+        printf("-----------------------\n");
+    }
+    else if (type == "ROOM" && fields.size() >= 3)
+    {
+        printf("\n--- Room: %s ---\n", fields[1].c_str());
+        printf("Members (%zu):\n", fields.size() - 2);
+
+        for (size_t i = 2; i < fields.size(); ++i)
+        {
+            printf(" - %s\n", fields[i].c_str());
+        }
+
+        printf("-----------------------\n");
+    }
+    else if (type == "ROOM_JOIN" && fields.size() == 3)
+    {
+        printf("%s has joined room %s.\n", fields[1].c_str(), fields[2].c_str());
+    }
+    else if (type == "ROOM_LEAVE" && fields.size() == 3)
+    {
+        printf("%s has left room %s.\n", fields[1].c_str(), fields[2].c_str());
     }
     else
     {

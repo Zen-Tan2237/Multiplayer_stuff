@@ -55,6 +55,10 @@ bool ChatServer::Init(int Port)
 
 	printf("Chat server initialized on port %d\n", Port);
 
+	ChatRoom lobby;
+	lobby.Name = "Lobby";
+	rooms.emplace(lobby.Name, lobby);
+
 	isRunning = true;
 	return true;
 }
@@ -78,6 +82,8 @@ void ChatServer::Shutdown()
 		WSACleanup();
 		wsaInitialized = false;
 	}
+
+	rooms.clear();
 }
 
 void ChatServer::AcceptClient()
@@ -112,6 +118,9 @@ void ChatServer::AcceptClient()
 	SendWelcomeMessage(clientSocket);
 	SendSessionInfo(clientSocket);
 	SendNoticeMessage(clientSocket);
+	// Add the new client to the default "Lobby" room
+	rooms.at("Lobby").Members.insert(clientSocket);
+	SendRoomInfo(clientSocket);
 }
 
 void ChatServer::DisconnectClient(SOCKET ClientSocket)
@@ -119,10 +128,16 @@ void ChatServer::DisconnectClient(SOCKET ClientSocket)
 	std::string username = GetUsernameBySocket(ClientSocket);
 
 	FD_CLR(ClientSocket, &readFds);
+
+
+	//Try to remove client from any room they might be in, if lobby room it'll ignore this
+	RemoveFromRoom(ClientSocket);
 	clients.erase(ClientSocket);
 	closesocket(ClientSocket);
 
 	printf("Client disconnected: [%llu]\n", ClientSocket);
+	// Remove the client from the "Lobby" room
+	rooms.at("Lobby").Members.erase(ClientSocket);
 
 	BroadcastPacket("LEAVE", { std::to_string(ClientSocket), username });
 }
@@ -219,7 +234,7 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 			return true;
 		}
 
-		BroadcastPacket("CHAT", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket), fields[1] });
+		BroadcastToRoom(clients.at(ClientSocket).RoomName, "CHAT", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket), fields[1] });
 
 		SendPacket(ClientSocket, "SUCCESS", { "Message broadcast" });
 	}
@@ -272,6 +287,42 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 
 		SendPacket(ClientSocket, "QUIT");
 		return false;
+	}
+	else if (type == "CREATE" || type == "JOIN")
+	{
+		if (fields.size() != 2 && fields[1].empty())
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid " + type + " packet format" });
+			return true;
+		}
+		if (type == "CREATE")
+		{
+			CreateRoom(ClientSocket, fields[1], "");
+		}
+		else
+		{
+			JoinRoom(ClientSocket, fields[1], "");
+		}
+	}
+	else if (type == "ROOMS" || type == "ROOM" || type == "LEAVE")
+	{
+		if (fields.size() != 1)
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid " + type + " packet format" });
+			return true;
+		}
+		if (type == "ROOMS")
+		{
+			SendRoomList(ClientSocket);
+		}
+		else if (type == "ROOM")
+		{
+			SendRoomInfo(ClientSocket);
+		}
+		else if (type == "LEAVE")
+		{
+			LeaveRoom(ClientSocket);
+		}
 	}
 	else {
 		SendPacket(ClientSocket, "ERROR", { "Unknown packet type: " + type });
@@ -356,7 +407,12 @@ void ChatServer::SendHelpMenu(SOCKET ClientSocket)
 		"/q - Alias for /quit",
 		"/help - Display help menu",
 		"/h - Alias for /help",
-		"Type normally to broadcast a message."
+		"/create <RoomName> - Create and enter a room",
+		"/join <RoomName> - Join an existing room",
+		"/rooms - List available rooms",
+		"/room - Display current room information",
+		"/leave - Return to the lobby",
+		"Type normally to broadcast a message to your current room."
 		});
 }
 
@@ -427,3 +483,143 @@ void ChatServer::ChangeUsername(SOCKET ClientSocket, const std::string& Username
 	SendPacket(ClientSocket, "SUCCESS", { "Username changed to " + Username });
 	BroadcastPacket("NICK", { std::to_string(ClientSocket), oldUsername, Username });
 }
+
+void ChatServer::BroadcastToRoom(const std::string& RoomName, const std::string& Type, const std::vector<std::string>& Args, SOCKET ExcludeSocket)
+{
+	auto it = rooms.find(RoomName);
+	if (it == rooms.end())
+		return;
+	for (SOCKET memberSocket : it->second.Members)
+	{
+		if (memberSocket != ExcludeSocket)
+			SendPacket(memberSocket, Type, Args);
+	}
+}
+
+bool ChatServer::IsRoomNameValid(const std::string& RoomName)
+{
+	if (RoomName.size() < 3 || RoomName.size() > 20)
+		return false;
+	for (char c : RoomName)
+	{
+		bool isLetter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+		bool isNumber = c >= '0' && c <= '9';
+		if (!isLetter && !isNumber && c != '_')
+			return false;
+	}
+	return true;
+}
+
+void ChatServer::CreateRoom(SOCKET ClientSocket, const std::string& RoomName, const std::string& Password)
+{
+	if (!IsRoomNameValid(RoomName))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Room name must contain 3-20 alphanumeric or underscore characters" });
+		return;
+	}
+
+	if (rooms.find(RoomName) != rooms.end())
+	{
+		SendPacket(ClientSocket, "FAIL", { "Room name is already taken" });
+		return;
+	}
+
+	ChatRoom room;
+	room.Name = RoomName;
+	room.Password = Password;
+
+	rooms.emplace(RoomName, room);
+
+	JoinRoom(ClientSocket, RoomName, Password);
+}
+
+void ChatServer::RemoveFromRoom(SOCKET ClientSocket)
+{
+	std::string roomName = clients.at(ClientSocket).RoomName;
+	auto it = rooms.find(roomName);
+
+	if (it == rooms.end())
+		return;
+
+	it->second.Members.erase(ClientSocket);
+
+	BroadcastToRoom(roomName, "ROOM_LEAVE", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket) }, ClientSocket);
+
+	// Delete empty rooms except for the default "Lobby"
+	if (it->second.Members.empty() && roomName != "Lobby")
+	{
+		rooms.erase(it);
+		printf("Empty room deleted: %s\n", roomName.c_str());
+	}
+}
+
+void ChatServer::JoinRoom(SOCKET ClientSocket, const std::string& RoomName, const std::string& Password)
+{
+	ChatRoom* room = nullptr;
+	room = &rooms.at(RoomName);
+	if (rooms.find(RoomName) == rooms.end())
+	{
+		SendPacket(ClientSocket, "FAIL", { "Room does not exist" });
+		return;
+	}
+	if (!room->Password.empty() && room->Password != Password)
+	{
+		SendPacket(ClientSocket, "FAIL", { "Incorrect password for room" });
+		return;
+	}
+	ClientSession& session = clients.at(ClientSocket);
+	if (session.RoomName == RoomName)
+	{
+		SendPacket(ClientSocket, "FAIL", { "You are already in this room" });
+		return;
+	}
+
+	RemoveFromRoom(ClientSocket);
+
+	session.RoomName = RoomName;
+	rooms.at(RoomName).Members.insert(ClientSocket);
+
+	SendPacket(ClientSocket, "SUCCESS", { "Joined room: " + RoomName});
+	BroadcastToRoom(RoomName, "ROOM_JOIN", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket) }, ClientSocket);
+
+	SendRoomInfo(ClientSocket);
+}
+
+void ChatServer::LeaveRoom(SOCKET ClientSocket)
+{
+	if (clients.at(ClientSocket).RoomName == "Lobby")
+	{
+		SendPacket(ClientSocket, "FAIL", { "You are already in the Lobby" });
+		return;
+	}
+
+	// Join the lobby room after leaving the current room
+	JoinRoom(ClientSocket, "Lobby", "");
+}
+
+void ChatServer::SendRoomList(SOCKET ClientSocket)
+{
+	std::vector<std::string> roomNames;
+	for (const auto& entry : rooms)
+	{
+		roomNames.push_back(entry.second.Name);
+		roomNames.push_back(std::to_string(entry.second.Members.size()));
+	}
+
+	SendPacket(ClientSocket, "ROOMS", roomNames);
+}
+
+void ChatServer::SendRoomInfo(SOCKET ClientSocket)
+{
+	const std::string& roomName = clients.at(ClientSocket).RoomName;
+	const ChatRoom& room = rooms.at(roomName);
+
+	std::vector<std::string> roomInfo = { roomName };
+	for (SOCKET socket : room.Members)
+	{
+		roomInfo.push_back(GetUsernameBySocket(socket));
+	}
+
+	SendPacket(ClientSocket, "ROOM", roomInfo);
+}
+
