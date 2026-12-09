@@ -279,14 +279,21 @@ bool ChatClient::ProcessInput(const std::string& Input)
     else if (command == "/create" || command == "/join")
     {
         std::string roomName;
+        // should allow password to be empty...
+		std::string password;
         std::string extra;
-        if (!(stream >> roomName) || (stream >> extra))
+
+		roomName = stream >> roomName ? roomName : "";
+		password = stream >> password ? password : "";
+		extra = stream >> extra ? extra : "";
+
+        if (roomName.empty() || !extra.empty())
         {
-            printf("[ERROR] Usage: %s <RoomName>\n", command.c_str());
+            printf("[ERROR] Usage: %s <RoomName> [Password]\n", command.c_str());
             return true;
 		}
 
-        return SendPacket(command == "/create" ? "CREATE" : "JOIN", { roomName });
+        return SendPacket(command == "/create" ? "CREATE" : "JOIN", { roomName, password });
 	}
     else if (command == "/rooms") {
         return SendPacket("ROOMS");

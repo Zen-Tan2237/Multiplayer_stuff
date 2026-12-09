@@ -290,18 +290,18 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 	}
 	else if (type == "CREATE" || type == "JOIN")
 	{
-		if (fields.size() != 2 && fields[1].empty())
+		if (fields.size() != 3 && (fields[1].empty() || fields[2].empty()))
 		{
 			SendPacket(ClientSocket, "ERROR", { "Invalid " + type + " packet format" });
 			return true;
 		}
 		if (type == "CREATE")
 		{
-			CreateRoom(ClientSocket, fields[1], "");
+			CreateRoom(ClientSocket, fields[1], fields[2]);
 		}
 		else
 		{
-			JoinRoom(ClientSocket, fields[1], "");
+			JoinRoom(ClientSocket, fields[1], fields[2]);
 		}
 	}
 	else if (type == "ROOMS" || type == "ROOM" || type == "LEAVE")
