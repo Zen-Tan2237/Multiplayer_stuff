@@ -276,6 +276,65 @@ bool ChatClient::ProcessInput(const std::string& Input)
 
         return SendPacket("NICK", { username });
     }
+<<<<<<< Updated upstream
+=======
+    else if (command == "/create" || command == "/join")
+    {
+        std::string roomName;
+        // should allow password to be empty...
+		std::string password;
+        std::string extra;
+
+		roomName = stream >> roomName ? roomName : "";
+		password = stream >> password ? password : "";
+		extra = stream >> extra ? extra : "";
+
+        if (roomName.empty() || !extra.empty())
+        {
+            printf("[ERROR] Usage: %s <RoomName> [Password]\n", command.c_str());
+            return true;
+		}
+
+        return SendPacket(command == "/create" ? "CREATE" : "JOIN", { roomName, password });
+	}
+    else if (command == "/rooms") {
+        return SendPacket("ROOMS");
+    }
+    else if (command == "/room") {
+		return SendPacket("ROOM");
+    }
+    else if (command == "/leave") {
+		return SendPacket("LEAVE");
+    }
+    else if (command == "/kick" || command == "/transfer")
+    {
+        std::string username;
+        std::string extra;
+
+        if (!(stream >> username) || (stream >> extra))
+        {
+            printf("[ERROR] Usage: %s <Username>\n", command.c_str());
+            return true;
+        }
+
+        return SendPacket(command == "/kick" ? "KICK" : "TRANSFER", { username });
+    }
+    else if (command == "/password")
+    {
+        std::string password;
+        std::string extra;
+
+        stream >> password;
+
+        if (stream >> extra)
+        {
+            printf("[ERROR] Usage: /password [Password]\n");
+            return true;
+        }
+
+        return SendPacket("PASSWORD", { password });
+    }
+>>>>>>> Stashed changes
     else
     {
         printf("[ERROR] Unknown command.\n");
@@ -352,6 +411,52 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
         printf("Successfully disconnected. Goodbye!\n");
         isRunning = false;
     }
+<<<<<<< Updated upstream
+=======
+    else if (type == "ROOMS" && fields.size() >= 3 && fields.size() % 2 == 1)
+    {
+        printf("\n--- Available Rooms ---\n");
+
+        for (size_t i = 1; i + 1 < fields.size(); i += 2)
+        {
+            printf("%s (%s users)\n", fields[i].c_str(), fields[i + 1].c_str());
+        }
+
+        printf("-----------------------\n");
+    }
+    else if (type == "ROOM" && fields.size() >= 3)
+    {
+        printf("\n--- Room: %s ---\n", fields[1].c_str());
+        printf("Members (%zu):\n", fields.size() - 2);
+
+        for (size_t i = 2; i < fields.size(); ++i)
+        {
+            printf(" - %s\n", fields[i].c_str());
+        }
+
+        printf("-----------------------\n");
+    }
+    else if (type == "ROOM_JOIN" && fields.size() == 3)
+    {
+        printf("%s has joined room %s.\n", fields[1].c_str(), fields[2].c_str());
+    }
+    else if (type == "ROOM_LEAVE" && fields.size() == 3)
+    {
+        printf("%s has left room %s.\n", fields[1].c_str(), fields[2].c_str());
+    }
+    else if (type == "ROOM_OWNER" && fields.size() == 2)
+    {
+        printf("%s is now the room owner.\n", fields[1].c_str());
+    }
+    else if (type == "ROOM_KICK" && fields.size() == 2)
+    {
+        printf("You have been kicked from room %s.\n", fields[1].c_str());
+    }
+    else if (type == "ROOM_PRIVACY" && fields.size() == 3)
+    {
+        printf("Room %s is now %s.\n", fields[1].c_str(), fields[2].c_str());
+    }
+>>>>>>> Stashed changes
     else
     {
         printf("[ERROR] Invalid or unknown server packet.\n");

@@ -51,4 +51,29 @@ private:
 	bool IsUsernameValid(const std::string& Username);
 	bool IsUsernameTaken(const std::string& Username);
 	std::string GetUsernameBySocket(SOCKET ClientSocket);
+<<<<<<< Updated upstream
+=======
+
+	// Chatroom management
+	std::unordered_map<std::string, ChatRoom> rooms;
+
+	void CreateRoom(SOCKET ClientSocket, const std::string& RoomName, const std::string& Password);
+	void JoinRoom(SOCKET ClientSocket, const std::string& RoomName, const std::string& Password);
+	void LeaveRoom(SOCKET ClientSocket);
+	void RemoveFromRoom(SOCKET ClientSocket);
+	void SendRoomList(SOCKET ClientSocket);
+	void SendRoomInfo(SOCKET ClientSocket);
+	
+	bool IsRoomNameValid(const std::string& RoomName);
+
+	void BroadcastToRoom(const std::string& RoomName, const std::string& Type, const std::vector<std::string>& Args = {}, SOCKET ExcludeSocket = INVALID_SOCKET);
+
+	// Chatroom admin management
+	bool IsRoomOwner(SOCKET ClientSocket);
+	SOCKET FindRoomMember(const std::string& RoomName, const std::string& TargetUsername);
+	
+	void KickMember(SOCKET ClientSocket, const std::string& TargetUsername);
+	void TransferOwnership(SOCKET ClientSocket, const std::string& TargetUsername);
+	void ChangeRoomPassword(SOCKET ClientSocket, const std::string& NewPassword);
+>>>>>>> Stashed changes
 };
