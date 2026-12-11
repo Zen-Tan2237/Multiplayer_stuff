@@ -222,11 +222,12 @@ bool ChatClient::ProcessInput(const std::string& Input)
 
     if (command == "/list" || command == "/l" ||
         command == "/help" || command == "/h" ||
-        command == "/quit" || command == "/q")
+        command == "/quit" || command == "/q" ||
+        command == "/rooms" || command == "/room" || command == "/leave")
     {
-        std::string Extra;
+        std::string extra;
 
-        if (stream >> Extra)
+        if (stream >> extra)
         {
             printf("[ERROR] Unexpected command arguments.\n");
             return true;
@@ -283,9 +284,9 @@ bool ChatClient::ProcessInput(const std::string& Input)
 		std::string password;
         std::string extra;
 
-		roomName = stream >> roomName ? roomName : "";
-		password = stream >> password ? password : "";
-		extra = stream >> extra ? extra : "";
+        stream >> roomName;
+        stream >> password;
+        stream >> extra;
 
         if (roomName.empty() || !extra.empty())
         {
@@ -408,13 +409,13 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
         printf("Successfully disconnected. Goodbye!\n");
         isRunning = false;
     }
-    else if (type == "ROOMS" && fields.size() >= 3 && fields.size() % 2 == 1)
+    else if (type == "ROOMS" && fields.size() >= 4 && (fields.size() - 1) % 3 == 0)
     {
         printf("\n--- Available Rooms ---\n");
 
-        for (size_t i = 1; i + 1 < fields.size(); i += 2)
+        for (size_t i = 1; i + 2 < fields.size(); i += 3)
         {
-            printf("%s (%s users)\n", fields[i].c_str(), fields[i + 1].c_str());
+            printf("%s (%s users) [%s]\n", fields[i].c_str(), fields[i + 1].c_str(), fields[i + 2].c_str());
         }
 
         printf("-----------------------\n");
