@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "ClientSession.h"
+#include "ChatRoom.h"
 
 class ChatServer {
 
@@ -51,8 +52,6 @@ private:
 	bool IsUsernameValid(const std::string& Username);
 	bool IsUsernameTaken(const std::string& Username);
 	std::string GetUsernameBySocket(SOCKET ClientSocket);
-<<<<<<< Updated upstream
-=======
 
 	// Chatroom management
 	std::unordered_map<std::string, ChatRoom> rooms;
@@ -75,5 +74,4 @@ private:
 	void KickMember(SOCKET ClientSocket, const std::string& TargetUsername);
 	void TransferOwnership(SOCKET ClientSocket, const std::string& TargetUsername);
 	void ChangeRoomPassword(SOCKET ClientSocket, const std::string& NewPassword);
->>>>>>> Stashed changes
 };

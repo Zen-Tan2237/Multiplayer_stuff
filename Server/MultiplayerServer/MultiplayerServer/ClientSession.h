@@ -8,6 +8,7 @@ struct ClientSession {
 	SOCKET Socket = INVALID_SOCKET;
 	std::string ReceiveBuffer;
 	std::string Username;
+	std::string RoomName = "Lobby";
 
 	int roomID = 0;
 
