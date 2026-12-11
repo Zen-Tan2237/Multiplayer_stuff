@@ -1,4 +1,5 @@
 #include "ChatServer.h"
+#include "ChatRoom.h"
 #include "../../../Shared/Packet.h"
 #include "../../../Shared/NetworkUtils.h"
 #include <cstdio>
@@ -273,8 +274,6 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 		SendPacket(ClientSocket, "QUIT");
 		return false;
 	}
-<<<<<<< Updated upstream
-=======
 	else if (type == "CREATE" || type == "JOIN")
 	{
 		if (fields.size() != 3 || fields[1].empty())
@@ -341,7 +340,6 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 
 		ChangeRoomPassword(ClientSocket, fields[1]);
 	}
->>>>>>> Stashed changes
 	else {
 		SendPacket(ClientSocket, "ERROR", { "Unknown packet type: " + type });
 		return true;
@@ -416,18 +414,7 @@ void ChatServer::WhisperToOne(SOCKET ClientSocket, const std::string& TargetID, 
 void ChatServer::SendHelpMenu(SOCKET ClientSocket)
 {
 	SendPacket(ClientSocket, "HELP", {
-		"Available commands:",
-		"/w <ID or Username> <Message> - Send a private message",
-		"/whisper - Alias for /w",
-		"/list - List connected users",
-		"/l - Alias for /list",
-		"/quit - Disconnect from server",
-		"/q - Alias for /quit",
-		"/help - Display help menu",
-		"/h - Alias for /help",
-<<<<<<< Updated upstream
 		"Type normally to broadcast a message."
-=======
 		"/create <RoomName> [Password] - Create and enter a room",
 		"/join <RoomName> [Password] - Join an existing room",
 		"/rooms - List available rooms",
@@ -438,7 +425,6 @@ void ChatServer::SendHelpMenu(SOCKET ClientSocket)
 		"/transfer <Username> - Transfer room ownership (owner only)",
 		"/password [Password] - Change or remove password (owner only)",
 		"Type normally to broadcast a message to your current room."
->>>>>>> Stashed changes
 		});
 }
 
@@ -508,9 +494,6 @@ void ChatServer::ChangeUsername(SOCKET ClientSocket, const std::string& Username
 
 	SendPacket(ClientSocket, "SUCCESS", { "Username changed to " + Username });
 	BroadcastPacket("NICK", { std::to_string(ClientSocket), oldUsername, Username });
-<<<<<<< Updated upstream
-}
-=======
 }
 
 void ChatServer::BroadcastToRoom(const std::string& RoomName, const std::string& Type, const std::vector<std::string>& Args, SOCKET ExcludeSocket)
@@ -776,5 +759,3 @@ void ChatServer::ChangeRoomPassword(SOCKET ClientSocket, const std::string& Pass
 
 	BroadcastToRoom(roomName, "ROOM_PRIVACY", { roomName, Password.empty() ? "PUBLIC" : "PRIVATE" });
 }
-
->>>>>>> Stashed changes

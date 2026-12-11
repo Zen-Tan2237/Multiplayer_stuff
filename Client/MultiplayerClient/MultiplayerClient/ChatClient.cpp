@@ -276,8 +276,6 @@ bool ChatClient::ProcessInput(const std::string& Input)
 
         return SendPacket("NICK", { username });
     }
-<<<<<<< Updated upstream
-=======
     else if (command == "/create" || command == "/join")
     {
         std::string roomName;
@@ -334,7 +332,6 @@ bool ChatClient::ProcessInput(const std::string& Input)
 
         return SendPacket("PASSWORD", { password });
     }
->>>>>>> Stashed changes
     else
     {
         printf("[ERROR] Unknown command.\n");
@@ -411,8 +408,6 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
         printf("Successfully disconnected. Goodbye!\n");
         isRunning = false;
     }
-<<<<<<< Updated upstream
-=======
     else if (type == "ROOMS" && fields.size() >= 3 && fields.size() % 2 == 1)
     {
         printf("\n--- Available Rooms ---\n");
@@ -456,7 +451,6 @@ void ChatClient::ProcessPacket(const std::string& PacketData)
     {
         printf("Room %s is now %s.\n", fields[1].c_str(), fields[2].c_str());
     }
->>>>>>> Stashed changes
     else
     {
         printf("[ERROR] Invalid or unknown server packet.\n");
