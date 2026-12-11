@@ -1,4 +1,5 @@
 #include "ChatServer.h"
+#include "ChatRoom.h"
 #include "../../../Shared/Packet.h"
 #include "../../../Shared/NetworkUtils.h"
 #include <cstdio>
@@ -71,6 +72,7 @@ void ChatServer::Shutdown()
 	}
 
 	clients.clear();
+	rooms.clear();
 	FD_ZERO(&readFds);
 
 	if (serverSocket != INVALID_SOCKET) {
@@ -110,7 +112,11 @@ void ChatServer::AcceptClient()
 	session.Socket = clientSocket;
 	session.Username = "User" + std::to_string(clientSocket);
 
+	while (IsUsernameTaken(session.Username))
+		session.Username += "_";
+
 	clients.emplace(clientSocket, session);
+	rooms.at("Lobby").Members.insert(clientSocket);
 	FD_SET(clientSocket, &readFds);
 
 	printf("New client accepted: [%llu]\n", clientSocket);
@@ -127,11 +133,9 @@ void ChatServer::DisconnectClient(SOCKET ClientSocket)
 {
 	std::string username = GetUsernameBySocket(ClientSocket);
 
-	FD_CLR(ClientSocket, &readFds);
-
-
-	//Try to remove client from any room they might be in, if lobby room it'll ignore this
 	RemoveFromRoom(ClientSocket);
+	FD_CLR(ClientSocket, &readFds);
+	CleanupFriends(ClientSocket);
 	clients.erase(ClientSocket);
 	closesocket(ClientSocket);
 
@@ -290,7 +294,7 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 	}
 	else if (type == "CREATE" || type == "JOIN")
 	{
-		if (fields.size() != 3 && (fields[1].empty() || fields[2].empty()))
+		if (fields.size() != 3 || fields[1].empty())
 		{
 			SendPacket(ClientSocket, "ERROR", { "Invalid " + type + " packet format" });
 			return true;
@@ -324,8 +328,62 @@ bool ChatServer::ProcessPacket(SOCKET ClientSocket, const std::string& PacketDat
 			LeaveRoom(ClientSocket);
 		}
 	}
+	else if (type == "KICK" || type == "TRANSFER")
+	{
+		if (fields.size() != 2 || fields[1].empty())
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid " + type + " packet format" });
+			return true;
+		}
+
+		if (type == "KICK")
+			KickMember(ClientSocket, fields[1]);
+		else
+			TransferOwnership(ClientSocket, fields[1]);
+	}
+	else if (type == "PASSWORD")
+	{
+		if (fields.size() != 2)
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid PASSWORD packet format" });
+			return true;
+		}
+
+		ChangeRoomPassword(ClientSocket, fields[1]);
+	}
+	else if (type == "FRIEND" || type == "ACCEPT" ||
+		type == "DECLINE" || type == "UNFRIEND")
+	{
+		if (fields.size() != 2 || fields[1].empty())
+		{
+			SendPacket(ClientSocket, "ERROR", { "Invalid " + type + " packet format" });
+			return true;
+		}
+
+		if (type == "FRIEND")
+			SendFriendRequest(ClientSocket, fields[1]);
+		else if (type == "ACCEPT")
+			AcceptFriendRequest(ClientSocket, fields[1]);
+		else if (type == "DECLINE")
+			DeclineFriendRequest(ClientSocket, fields[1]);
+		else if (type == "UNFRIEND")
+			RemoveFriend(ClientSocket, fields[1]);
+	}
+	else if (type == "FRIENDS" || type == "REQUESTS")
+	{
+		if (fields.size() != 1)
+		{
+			SendPacket(ClientSocket, "ERROR", { "Unexpected packet arguments" });
+			return true;
+		}
+
+		if (type == "FRIENDS")
+			SendFriendsList(ClientSocket);
+		else
+			SendFriendRequestList(ClientSocket);
+	}
 	else {
-		SendPacket(ClientSocket, "ERROR", { "Unknown packet type: " + type });
+		SendPacket(ClientSocket, "ERROR", { "Unknown packet type" });
 		return true;
 	}
 	return true;
@@ -398,8 +456,8 @@ void ChatServer::WhisperToOne(SOCKET ClientSocket, const std::string& TargetID, 
 void ChatServer::SendHelpMenu(SOCKET ClientSocket)
 {
 	SendPacket(ClientSocket, "HELP", {
-		"Available commands:",
-		"/w <ID> <Message> - Send a private message",
+		"===== Basic Commands =====",
+		"/w <ID or Username> <Message> - Send a private message",
 		"/whisper - Alias for /w",
 		"/list - List connected users",
 		"/l - Alias for /list",
@@ -407,11 +465,25 @@ void ChatServer::SendHelpMenu(SOCKET ClientSocket)
 		"/q - Alias for /quit",
 		"/help - Display help menu",
 		"/h - Alias for /help",
-		"/create <RoomName> - Create and enter a room",
-		"/join <RoomName> - Join an existing room",
+		"/nick <Username> - Change username",
+		"===== Room Commands =====",
+		"/create <RoomName> [Password] - Create and enter a room",
+		"/join <RoomName> [Password] - Join an existing room",
 		"/rooms - List available rooms",
 		"/room - Display current room information",
 		"/leave - Return to the lobby",
+		"===== Owner Commands =====",
+		"/kick <Username> - Kick a room member (owner only)",
+		"/transfer <Username> - Transfer room ownership (owner only)",
+		"/password [Password] - Change or remove password (owner only)",
+		"===== Friend Commands =====",
+		"/friend <Username> - Send a friend request",
+		"/accept <Username> - Accept a friend request",
+		"/decline <Username> - Decline a friend request",
+		"/unfriend <Username> - Remove a friend",
+		"/friends - Display friends list",
+		"/requests - Display pending friend requests",
+		"Friendships last until either user disconnects.",
 		"Type normally to broadcast a message to your current room."
 		});
 }
@@ -524,9 +596,16 @@ void ChatServer::CreateRoom(SOCKET ClientSocket, const std::string& RoomName, co
 		return;
 	}
 
+	if (!Password.empty() && (!Packet::IsValidMessage(Password) || Password.find(' ') != std::string::npos))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid password" });
+		return;
+	}
+
 	ChatRoom room;
 	room.Name = RoomName;
 	room.Password = Password;
+	room.Owner = ClientSocket;
 
 	rooms.emplace(RoomName, room);
 
@@ -543,7 +622,7 @@ void ChatServer::RemoveFromRoom(SOCKET ClientSocket)
 
 	it->second.Members.erase(ClientSocket);
 
-	BroadcastToRoom(roomName, "ROOM_LEAVE", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket) }, ClientSocket);
+	BroadcastToRoom(roomName, "ROOM_LEAVE", { GetUsernameBySocket(ClientSocket), roomName }, ClientSocket);
 
 	// Delete empty rooms except for the default "Lobby"
 	if (it->second.Members.empty() && roomName != "Lobby")
@@ -551,17 +630,28 @@ void ChatServer::RemoveFromRoom(SOCKET ClientSocket)
 		rooms.erase(it);
 		printf("Empty room deleted: %s\n", roomName.c_str());
 	}
+	else if (roomName != "Lobby" && it->second.Owner == ClientSocket)
+	{
+		// If the owner leaves, assign a new owner (the first member in the set)
+		it->second.Owner = *it->second.Members.begin();
+
+		BroadcastToRoom(roomName, "ROOM_OWNER", { GetUsernameBySocket(it->second.Owner) });
+	}
 }
 
 void ChatServer::JoinRoom(SOCKET ClientSocket, const std::string& RoomName, const std::string& Password)
 {
-	ChatRoom* room = nullptr;
-	room = &rooms.at(RoomName);
-	if (rooms.find(RoomName) == rooms.end())
+	// Check if the room exists
+	auto it = rooms.find(RoomName);
+
+	if (it == rooms.end())
 	{
+		// Doesnt exist... send error message
 		SendPacket(ClientSocket, "FAIL", { "Room does not exist" });
 		return;
 	}
+
+	ChatRoom* room = &it->second;
 	if (!room->Password.empty() && room->Password != Password)
 	{
 		SendPacket(ClientSocket, "FAIL", { "Incorrect password for room" });
@@ -580,7 +670,7 @@ void ChatServer::JoinRoom(SOCKET ClientSocket, const std::string& RoomName, cons
 	rooms.at(RoomName).Members.insert(ClientSocket);
 
 	SendPacket(ClientSocket, "SUCCESS", { "Joined room: " + RoomName});
-	BroadcastToRoom(RoomName, "ROOM_JOIN", { std::to_string(ClientSocket), GetUsernameBySocket(ClientSocket) }, ClientSocket);
+	BroadcastToRoom(RoomName, "ROOM_JOIN", { GetUsernameBySocket(ClientSocket), RoomName }, ClientSocket);
 
 	SendRoomInfo(ClientSocket);
 }
@@ -604,6 +694,7 @@ void ChatServer::SendRoomList(SOCKET ClientSocket)
 	{
 		roomNames.push_back(entry.second.Name);
 		roomNames.push_back(std::to_string(entry.second.Members.size()));
+		roomNames.push_back(entry.second.Password.empty() ? "PUBLIC" : "PRIVATE");
 	}
 
 	SendPacket(ClientSocket, "ROOMS", roomNames);
@@ -617,9 +708,282 @@ void ChatServer::SendRoomInfo(SOCKET ClientSocket)
 	std::vector<std::string> roomInfo = { roomName };
 	for (SOCKET socket : room.Members)
 	{
-		roomInfo.push_back(GetUsernameBySocket(socket));
+		std::string username = GetUsernameBySocket(socket);
+
+		if (socket == room.Owner)
+			username += " [OWNER]";
+
+		roomInfo.push_back(username);
 	}
 
 	SendPacket(ClientSocket, "ROOM", roomInfo);
 }
 
+bool ChatServer::IsRoomOwner(SOCKET ClientSocket)
+{
+	const std::string& roomName = clients.at(ClientSocket).RoomName;
+
+	if (roomName == "Lobby")
+		return false;
+
+	auto it = rooms.find(roomName);
+
+	return it != rooms.end() && it->second.Owner == ClientSocket;
+}
+
+SOCKET ChatServer::FindRoomMember(const std::string& RoomName, const std::string& TargetUsername)
+{
+	auto it = rooms.find(RoomName);
+
+	if (it == rooms.end())
+		return INVALID_SOCKET;
+
+	for (SOCKET memberSocket : it->second.Members)
+	{
+		if (GetUsernameBySocket(memberSocket) == TargetUsername)
+			return memberSocket;
+	}
+
+	return INVALID_SOCKET;
+}
+
+void ChatServer::KickMember(SOCKET ClientSocket, const std::string& TargetUsername)
+{
+	if (!IsRoomOwner(ClientSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Only the room owner can kick members" });
+		return;
+	}
+
+	std::string roomName = clients.at(ClientSocket).RoomName;
+	SOCKET targetSocket = FindRoomMember(roomName, TargetUsername);
+
+	if (targetSocket == INVALID_SOCKET || targetSocket == ClientSocket)
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid kick target" });
+		return;
+	}
+
+	SendPacket(targetSocket, "ROOM_KICK", { roomName });
+
+	JoinRoom(targetSocket, "Lobby", "");
+
+	SendPacket(ClientSocket, "SUCCESS", { TargetUsername + " has been kicked" });
+}
+
+void ChatServer::TransferOwnership(SOCKET ClientSocket, const std::string& TargetUsername)
+{
+	if (!IsRoomOwner(ClientSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Only the room owner can transfer ownership" });
+		return;
+	}
+
+	std::string roomName = clients.at(ClientSocket).RoomName;
+	SOCKET targetSocket = FindRoomMember(roomName, TargetUsername);
+
+	if (targetSocket == INVALID_SOCKET || targetSocket == ClientSocket)
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid ownership transfer target" });
+		return;
+	}
+
+	rooms.at(roomName).Owner = targetSocket;
+
+	SendPacket(ClientSocket, "SUCCESS", { "Ownership transferred to " + TargetUsername });
+
+	BroadcastToRoom(roomName, "ROOM_OWNER", { TargetUsername });
+}
+
+void ChatServer::ChangeRoomPassword(SOCKET ClientSocket, const std::string& Password)
+{
+	if (!IsRoomOwner(ClientSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Only the room owner can change the password" });
+		return;
+	}
+
+	if (!Password.empty() && (!Packet::IsValidMessage(Password) || Password.find(' ') != std::string::npos))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid password" });
+		return;
+	}
+
+	std::string roomName = clients.at(ClientSocket).RoomName;
+	ChatRoom& room = rooms.at(roomName);
+
+	room.Password = Password;
+
+	SendPacket(ClientSocket, "SUCCESS", { "Room password updated" });
+
+	BroadcastToRoom(roomName, "ROOM_PRIVACY", { roomName, Password.empty() ? "PUBLIC" : "PRIVATE" });
+}
+
+SOCKET ChatServer::FindClientByUsername(const std::string& Username)
+{
+	for (const auto& entry : clients)
+	{
+		if (entry.second.Username == Username)
+			return entry.first;
+	}
+
+	return INVALID_SOCKET;
+}
+
+void ChatServer::SendFriendRequest(SOCKET ClientSocket, const std::string& Username)
+{
+	SOCKET targetSocket = FindClientByUsername(Username);
+
+	if (targetSocket == INVALID_SOCKET || targetSocket == ClientSocket)
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid friend request target" });
+		return;
+	}
+
+	ClientSession& sender = clients.at(ClientSocket);
+	ClientSession& target = clients.at(targetSocket);
+
+	if (sender.Friends.count(targetSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "You are already friends" });
+		return;
+	}
+
+	if (target.FriendRequests.count(ClientSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "Friend request already sent" });
+		return;
+	}
+
+	if (sender.FriendRequests.count(targetSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "This user has already sent you a request. Use /accept " + Username });
+		return;
+	}
+
+	target.FriendRequests.insert(ClientSocket);
+
+	SendPacket(ClientSocket, "SUCCESS", { "Friend request sent to " + Username });
+	SendPacket(targetSocket, "FRIEND_REQUEST", { sender.Username });
+}
+
+void ChatServer::AcceptFriendRequest(SOCKET ClientSocket, const std::string& Username)
+{
+	SOCKET targetSocket = FindClientByUsername(Username);
+
+	if (targetSocket == INVALID_SOCKET || targetSocket == ClientSocket)
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid username" });
+		return;
+	}
+
+	ClientSession& sender = clients.at(ClientSocket);
+	ClientSession& target = clients.at(targetSocket);
+
+	if (!sender.FriendRequests.count(targetSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "No friend request from " + Username });
+		return;
+	}
+
+	sender.FriendRequests.erase(targetSocket);
+
+	sender.Friends.insert(targetSocket);
+	target.Friends.insert(ClientSocket);
+
+	SendPacket(ClientSocket, "SUCCESS", { "You are now friends with " + Username });
+	SendPacket(targetSocket, "FRIEND_ACCEPT", { sender.Username });
+}
+
+void ChatServer::DeclineFriendRequest(SOCKET ClientSocket, const std::string& Username)
+{
+	SOCKET targetSocket = FindClientByUsername(Username);
+
+	if (targetSocket == INVALID_SOCKET || targetSocket == ClientSocket)
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid username" });
+		return;
+	}
+
+	ClientSession& sender = clients.at(ClientSocket);
+
+	if (!sender.FriendRequests.erase(targetSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "No friend request from " + Username });
+		return;
+	}
+
+	SendPacket(ClientSocket, "SUCCESS", { "Friend request declined" });
+	SendPacket(targetSocket, "FRIEND_DECLINE", { sender.Username });
+}
+
+void ChatServer::RemoveFriend(SOCKET ClientSocket, const std::string& Username)
+{
+	SOCKET targetSocket = FindClientByUsername(Username);
+
+	if (targetSocket == INVALID_SOCKET || targetSocket == ClientSocket)
+	{
+		SendPacket(ClientSocket, "FAIL", { "Invalid username" });
+		return;
+	}
+
+	ClientSession& sender = clients.at(ClientSocket);
+	ClientSession& target = clients.at(targetSocket);
+
+	if (!sender.Friends.count(targetSocket))
+	{
+		SendPacket(ClientSocket, "FAIL", { "This user is not your friend" });
+		return;
+	}
+
+	sender.Friends.erase(targetSocket);
+	target.Friends.erase(ClientSocket);
+
+	SendPacket(ClientSocket, "SUCCESS", { "Removed " + Username + " from friends list" });
+	SendPacket(targetSocket, "FRIEND_REMOVE", { sender.Username });
+}
+
+void ChatServer::SendFriendsList(SOCKET ClientSocket)
+{
+	std::vector<std::string> friendsList;
+
+	for (SOCKET socket : clients.at(ClientSocket).Friends)
+	{
+		friendsList.push_back(GetUsernameBySocket(socket));
+	}
+
+	SendPacket(ClientSocket, "FRIENDS", friendsList);
+}
+
+void ChatServer::SendFriendRequestList(SOCKET ClientSocket)
+{
+	std::vector<std::string> requestList;
+
+	for (SOCKET socket : clients.at(ClientSocket).FriendRequests)
+	{
+		requestList.push_back(GetUsernameBySocket(socket));
+	}
+
+	SendPacket(ClientSocket, "REQUESTS", requestList);
+}
+
+void ChatServer::CleanupFriends(SOCKET ClientSocket)
+{
+	std::string username = GetUsernameBySocket(ClientSocket);
+
+	for (auto& entry : clients)
+	{
+		if (entry.first == ClientSocket)
+			continue;
+
+		if (entry.second.Friends.erase(ClientSocket))
+		{
+			SendPacket(entry.first, "FRIEND_OFFLINE", { username });
+		}
+
+		if (entry.second.FriendRequests.erase(ClientSocket))
+		{
+			SendPacket(entry.first, "FRIEND_CANCEL", { username });
+		}
+	}
+}

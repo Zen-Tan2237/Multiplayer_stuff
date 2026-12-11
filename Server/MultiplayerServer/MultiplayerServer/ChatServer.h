@@ -66,4 +66,24 @@ private:
 	bool IsRoomNameValid(const std::string& RoomName);
 
 	void BroadcastToRoom(const std::string& RoomName, const std::string& Type, const std::vector<std::string>& Args = {}, SOCKET ExcludeSocket = INVALID_SOCKET);
+
+	// Chatroom admin management
+	bool IsRoomOwner(SOCKET ClientSocket);
+	SOCKET FindRoomMember(const std::string& RoomName, const std::string& TargetUsername);
+	
+	void KickMember(SOCKET ClientSocket, const std::string& TargetUsername);
+	void TransferOwnership(SOCKET ClientSocket, const std::string& TargetUsername);
+	void ChangeRoomPassword(SOCKET ClientSocket, const std::string& NewPassword);
+
+	// Friend management
+	SOCKET FindClientByUsername(const std::string& Username);
+	void SendFriendRequest(SOCKET ClientSocket, const std::string& Username);
+	void AcceptFriendRequest(SOCKET ClientSocket, const std::string& Username);
+	void DeclineFriendRequest(SOCKET ClientSocket, const std::string& Username);
+	void RemoveFriend(SOCKET ClientSocket, const std::string& Username);
+
+	void SendFriendsList(SOCKET ClientSocket);
+	void SendFriendRequestList(SOCKET ClientSocket);
+	void CleanupFriends(SOCKET ClientSocket);
+
 };
