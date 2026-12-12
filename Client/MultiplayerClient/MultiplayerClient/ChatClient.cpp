@@ -171,7 +171,7 @@ bool ChatClient::ReceiveData()
 
 	std::string data;
 
-	printf("\n");
+	ClearPrompt();
 
 	while (Packet::Extract(receiveBuffer, data))
 	{
@@ -558,4 +558,11 @@ void ChatClient::Run()
 	}
 
 	Shutdown();
+}
+
+void ChatClient::ClearPrompt()
+{
+	size_t promptLength = strlen("Enter message: ") + inputBuffer.size();
+	printf("\r%*s\r", static_cast<int>(promptLength), "");
+	fflush(stdout);
 }

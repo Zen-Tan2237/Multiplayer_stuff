@@ -40,4 +40,5 @@ private:
 
     // Console
     void PrintPrompt();
+	void ClearPrompt();
 };
